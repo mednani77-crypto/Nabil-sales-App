@@ -17,15 +17,16 @@ export function useData() {
 
   return useMemo(() => {
     const o = ops ?? EMPTY_OPS;
-    const it = items ?? EMPTY_ITEMS;
-    const cs = customers ?? EMPTY_CUSTOMERS;
+    const allItems = items ?? EMPTY_ITEMS;
+    const allCustomers = customers ?? EMPTY_CUSTOMERS;
     return {
       loading,
       ops: o,
-      items: it,
-      customers: cs,
-      itemsById: new Map(it.map((i) => [i.id, i])),
-      customersById: new Map(cs.map((c) => [c.id, c])),
+      // Lists hide what Nabil deleted; the maps keep everything so old operations still show names.
+      items: allItems.filter((i) => !i.deleted),
+      customers: allCustomers.filter((c) => !c.deleted),
+      itemsById: new Map(allItems.map((i) => [i.id, i])),
+      customersById: new Map(allCustomers.map((c) => [c.id, c])),
       stock: stockByItem(o),
       balances: balances(o),
       company: companySummary(o),

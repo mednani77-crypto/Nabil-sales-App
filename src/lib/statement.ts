@@ -1,6 +1,6 @@
 import { ledger } from '../domain/balances';
 import type { Santim } from '../domain/money';
-import type { AccountKey, CompanyBank, Customer, Operation, PayDestination, Posting } from '../domain/types';
+import type { AccountKey, CompanyBank, Customer, GoodsRef, Operation, Posting } from '../domain/types';
 
 /* Account statements in 5 languages. Names, amounts and reference numbers are never translated.
  * Amharic/Somali/Oromo wording should be reviewed by a native speaker before official use. */
@@ -95,11 +95,6 @@ export const I18N: Record<Lang, Dict> = {
 
 const BANK: Record<CompanyBank, string> = { cbe: 'CBE', ebirr: 'Ebirr', abyssinia: 'Abyssinia', awash: 'Awash' };
 
-function method(L: Dict, d: PayDestination | null | undefined): string {
-  if (!d) return '';
-  if (d.kind === 'company') return `${BANK[d.bank]} (${L.company})`;
-  return d.wallet === 'cash' ? L.cash : d.wallet === 'cbe' ? 'CBE' : 'Ebirr';
-}
 
 /** Statement line text for one posting, in the chosen language. */
 export function describeIn(lang: Lang, p: Posting, op: Operation | undefined, customers: Map<string, Customer>): string {
@@ -107,6 +102,8 @@ export function describeIn(lang: Lang, p: Posting, op: Operation | undefined, cu
   const L = I18N[lang];
   const name = (id: string | null | undefined) => (id ? customers.get(id)?.name ?? '' : '');
   const j = (...xs: (string | undefined)[]) => xs.filter(Boolean).join(' · ');
+  // Goods-based payment: quantity, unit and item name (names are never translated).
+  const goods = (g?: GoodsRef) => (g ? `${g.qty} ${g.unitName} ${g.itemName}` : undefined);
   const onCustomer = p.account.startsWith('customer:');
   switch (op.type) {
     case 'opening':
@@ -115,13 +112,13 @@ export function describeIn(lang: Lang, p: Posting, op: Operation | undefined, cu
       return j(L.k.receive, op.docNo);
     case 'sale':
       if (onCustomer && p.debit > 0) return j(L.k.sale, op.docNo);
-      if (onCustomer) return j(L.k.collect, method(L, op.destination), op.docNo);
-      return j(L.k.direct, name(op.customerId), method(L, op.destination), op.docNo);
+      if (onCustomer) return j(L.k.collect, op.docNo);
+      return j(L.k.collect, name(op.customerId) || L.cash, op.docNo);
     case 'collection':
-      if (onCustomer) return j(L.k.collect, method(L, op.destination), op.ref);
-      return j(L.k.direct, name(op.customerId), method(L, op.destination), op.ref);
+      if (onCustomer) return j(L.k.collect, goods(op.goods));
+      return j(L.k.collect, name(op.customerId), goods(op.goods));
     case 'companyPayment':
-      return j(L.k.pay, `${BANK[op.bank]} (${L.company})`, op.ref);
+      return j(L.k.pay, goods(op.goods), `${BANK[op.bank]} (${L.company})`, op.ref);
     case 'customerReturn':
       return p.debit > 0 ? L.k.refund : j(L.k.ret, op.lines.map((l) => l.itemName).join('، '));
     case 'companyReturnDecision':

@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { balanceOf, companySummary, stockByItem } from './balances';
-import { buildCompanyPayment } from './moneyOps';
-import { notices } from './notices';
+import { balanceOf, companySummary, ledger, stockByItem } from './balances';
 import { buildOpening, buildReceive, buildSale } from './operations';
 import {
   buildCompanyReturn,
@@ -10,6 +8,7 @@ import {
   buildStockCount,
   buildVoid,
   companyReturnStates,
+  dependentsOf,
   pendingCompanyReturnsValue,
 } from './stockOps';
 import { balances } from './balances';
@@ -47,7 +46,7 @@ describe('customer returns', () => {
     ops.push(ok(buildCustomerReturn({ customerId: 'c1', lines: [{ itemId: 'oil', unitName: 'كرتون', qty: 1, unitPrice: b(6300) }], condition: 'good', settle: 'balance' }, items, ops, ctx())));
     expect(stockByItem(ops).get('oil')).toBe(66);
     expect(balanceOf(ops, 'customer:c1')).toBe(b(3700));
-    expect(companySummary(ops).balance).toBe(b(100000));
+    expect(companySummary(ops).balance).toBe(b(95000));
   });
 
   it('damaged goods do not return to available stock', () => {
@@ -57,17 +56,18 @@ describe('customer returns', () => {
     expect(balanceOf(ops, 'customer:c1')).toBe(b(7900));
   });
 
-  it('cash refund leaves the customer balance unchanged and takes cash from the wallet', () => {
+  it('cash refund leaves the customer balance unchanged and puts the money back on the company debt', () => {
     const ops = start();
+    const before = companySummary(ops).balance;
     ops.push(ok(buildCustomerReturn({ customerId: 'c1', lines: [{ itemId: 'oil', unitName: 'حبة', qty: 2, unitPrice: b(1050) }], condition: 'good', settle: 'cash' }, items, ops, ctx())));
     expect(balanceOf(ops, 'customer:c1')).toBe(b(10000));
-    expect(balanceOf(ops, 'wallet:cash')).toBe(b(2900));
+    expect(companySummary(ops).balance).toBe(before + b(2100));
   });
 
-  it('requires a customer to settle against balance, and enough cash to refund', () => {
+  it('requires a customer to settle against balance', () => {
     const ops = start();
     expect(buildCustomerReturn({ customerId: null, lines: [{ itemId: 'oil', unitName: 'حبة', qty: 1, unitPrice: b(1) }], condition: 'good', settle: 'balance' }, items, ops, ctx()).ok).toBe(false);
-    expect(buildCustomerReturn({ customerId: null, lines: [{ itemId: 'oil', unitName: 'كرتون', qty: 1, unitPrice: b(6300) }], condition: 'good', settle: 'cash' }, items, ops, ctx()).ok).toBe(false);
+    expect(buildCustomerReturn({ customerId: null, lines: [{ itemId: 'oil', unitName: 'كرتون', qty: 1, unitPrice: b(6300) }], condition: 'good', settle: 'cash' }, items, ops, ctx()).ok).toBe(true);
   });
 });
 
@@ -77,10 +77,10 @@ describe('company returns', () => {
     const ret = ok(buildCompanyReturn({ lines: [{ itemId: 'oil', unitName: 'كرتون', qty: 2, unitPrice: b(6300) }], reason: 'تالف' }, items, ops, { ...ctx(), docNo: 'RC-A0001' }));
     ops.push(ret);
     expect(stockByItem(ops).get('oil')).toBe(48);
-    expect(companySummary(ops).balance).toBe(b(100000));
+    expect(companySummary(ops).balance).toBe(b(95000));
     expect(pendingCompanyReturnsValue(ops)).toBe(b(12600));
     ops.push(ok(buildCompanyReturnDecision(ret.id, 'accepted', ops, ctx())));
-    expect(companySummary(ops).balance).toBe(b(87400));
+    expect(companySummary(ops).balance).toBe(b(82400));
     expect(pendingCompanyReturnsValue(ops)).toBe(0);
     expect(buildCompanyReturnDecision(ret.id, 'rejected', ops, ctx()).ok).toBe(false);
   });
@@ -90,7 +90,7 @@ describe('company returns', () => {
     const ret = ok(buildCompanyReturn({ lines: [{ itemId: 'oil', unitName: 'حبة', qty: 5, unitPrice: b(1050) }], reason: 'زائد' }, items, ops, { ...ctx(), docNo: 'RC-A0002' }));
     ops.push(ret, ok(buildCompanyReturnDecision(ret.id, 'rejected', ops.concat(ret), ctx())));
     expect(stockByItem(ops).get('oil')).toBe(60);
-    expect(companySummary(ops).balance).toBe(b(100000));
+    expect(companySummary(ops).balance).toBe(b(95000));
     expect(companyReturnStates(ops)[0].state).toBe('rejected');
   });
 
@@ -115,51 +115,62 @@ describe('stock count', () => {
   });
 });
 
-describe('void (safe cancel)', () => {
-  it('reverses a sale completely and keeps it in history', () => {
+describe('delete (void) and edit', () => {
+  it('deleting a sale removes it from stock, balances and the ledger as if it never happened', () => {
     const ops = start();
     const s = ok(
-      buildSale({ customerId: 'c1', lines: [{ itemId: 'oil', unitName: 'كرتون', qty: 2, unitPrice: b(6300) }], payMode: 'partial', paid: b(1000), destination: { kind: 'wallet', wallet: 'cash' } }, items, stockByItem(ops), {
+      buildSale({ customerId: 'c1', lines: [{ itemId: 'oil', unitName: 'كرتون', qty: 2, unitPrice: b(6300) }], payMode: 'partial', paid: b(1000), destination: null }, items, stockByItem(ops), {
         ...ctx(),
         docNo: 'A-1',
         makeTempCustomer: () => { throw new Error(); },
       }),
     ).op;
     ops.push(s);
-    ops.push(ok(buildVoid(s.id, 'خطأ في الكمية', ops, items, ctx())));
+    expect(balanceOf(ops, 'customer:c1')).toBe(b(10000 + 12600 - 1000));
+    ops.push(ok(buildVoid(s.id, 'خطأ في الكمية', ops, ctx('2026-10-30'))));
     expect(stockByItem(ops).get('oil')).toBe(60);
     expect(balanceOf(ops, 'customer:c1')).toBe(b(10000));
-    expect(balanceOf(ops, 'wallet:cash')).toBe(b(5000));
-    expect(ops.find((o) => o.id === s.id)).toBeDefined();
-    expect(buildVoid(s.id, '', ops, items, ctx()).ok).toBe(false); // not twice
+    expect(companySummary(ops).balance).toBe(b(95000));
+    // Neither the sale nor its deletion shows in the customer's ledger.
+    expect(ledger(ops, 'customer:c1').rows.map((r) => r.op.type)).toEqual(['opening']);
+    expect(buildVoid(s.id, '', ops, ctx()).ok).toBe(false); // not twice
   });
 
-  it('voiding a company payment removes it from notices and from unconfirmed', () => {
-    const ops = start();
-    const p = ok(buildCompanyPayment({ source: 'cash', bank: 'cbe', amount: b(2000) }, balances(ops), ctx()));
-    ops.push(p);
-    expect(companySummary(ops).unconfirmed).toBe(b(2000));
-    ops.push(ok(buildVoid(p.id, '', ops, items, ctx())));
-    expect(companySummary(ops)).toEqual({ balance: b(100000), unconfirmed: 0 });
-    expect(notices(ops)).toHaveLength(0);
-    expect(balanceOf(ops, 'wallet:cash')).toBe(b(5000));
-  });
-
-  it('blocks a void that would make stock negative', () => {
+  it('never blocks a deletion, even when stock goes below zero', () => {
     const ops = start();
     const r = ok(buildReceive([{ itemId: 'oil', unitName: 'كرتون', qty: 1, unitPrice: b(6300) }], items, { ...ctx(), docNo: 'G1' }));
     ops.push(r);
     const s = ok(buildSale({ customerId: 'c1', lines: [{ itemId: 'oil', unitName: 'حبة', qty: 66, unitPrice: b(1) }], payMode: 'credit', paid: 0, destination: null }, items, stockByItem(ops), { ...ctx(), docNo: 'A-2', makeTempCustomer: () => { throw new Error(); } })).op;
     ops.push(s);
-    expect(buildVoid(r.id, '', ops, items, ctx()).ok).toBe(false);
+    ops.push(ok(buildVoid(r.id, '', ops, ctx())));
+    expect(stockByItem(ops).get('oil')).toBe(-6);
   });
 
-  it('does not allow voiding tracking operations', () => {
+  it('any operation can be deleted, but a deletion cannot itself be deleted', () => {
     const ops = start();
-    const p = ok(buildCompanyPayment({ source: 'cash', bank: 'cbe', amount: b(1) }, balances(ops), ctx()));
-    ops.push(p);
-    const v = ok(buildVoid(p.id, '', ops, items, ctx()));
+    const v = ok(buildVoid(ops[0].id, '', ops, ctx()));
     ops.push(v);
-    expect(buildVoid(v.id, '', ops, items, ctx()).ok).toBe(false);
+    expect(stockByItem(ops).get('oil') ?? 0).toBe(0);
+    expect(buildVoid(v.id, '', ops, ctx()).ok).toBe(false);
+  });
+
+  it('a company return can be deleted after the company decided; its decision goes with it', () => {
+    const ops = start();
+    const ret = ok(buildCompanyReturn({ lines: [{ itemId: 'oil', unitName: 'كرتون', qty: 1, unitPrice: b(6300) }], reason: '' }, items, ops, { ...ctx(), docNo: 'RC-1' }));
+    ops.push(ret);
+    const dec = ok(buildCompanyReturnDecision(ret.id, 'accepted', ops, ctx()));
+    ops.push(dec);
+    expect(dependentsOf(ret, ops).map((o) => o.id)).toEqual([dec.id]);
+    ops.push(ok(buildVoid(dec.id, '', ops, ctx())));
+    ops.push(ok(buildVoid(ret.id, '', ops, ctx())));
+    expect(stockByItem(ops).get('oil')).toBe(60);
+    expect(companySummary(ops).balance).toBe(b(95000));
+  });
+
+  it('legacy payments to the company and wallet transfers no longer move money', () => {
+    const ops = start();
+    ops.push({ ...ctx(), type: 'companyPayment', source: 'cash', bank: 'cbe', amount: b(2000), syncState: 'synced' } as Operation);
+    ops.push({ ...ctx(), type: 'transfer', from: 'cash', to: 'cbe', amount: b(100), syncState: 'synced' } as Operation);
+    expect(companySummary(ops).balance).toBe(b(95000));
   });
 });

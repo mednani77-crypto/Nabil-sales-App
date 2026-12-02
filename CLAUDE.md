@@ -10,12 +10,15 @@ prototype (markup + a `renderVals()` script holding realistic demo data and ever
 - End user: Nabil, a truck sales rep in Dire Dawa. The app UI is Arabic, RTL, phone-first.
 
 ## Hard rules (break any of these = the PR is wrong)
-1. Operations are append-only. Never update or delete a row in `operations`. Corrections are new operations.
+1. Operations are append-only. Never update or delete a row in `operations`. Nabil can delete or edit
+   anything: delete = a `void` op (both drop out of every figure), edit = `void` + the corrected op.
 2. Never store a balance. Compute from operations via `src/domain/postings.ts` / `balances.ts`.
 3. Money is integer santim (`number`, integer). Use `src/domain/money.ts` helpers. No floats.
 4. Quantities are integers in the item's base unit. Use `src/domain/units.ts`.
 5. Snapshot unit name, factor and price on every operation line.
-6. A sale never reduces the company account. Customer → company-bank payments are ONE operation.
+6. (Changed by the owner, Dec 2026) Every birr Nabil receives from customers — cash sale, partial
+   payment or collection — pays the company at once (credits `company`). No wallets, no payments to
+   the company, no bank notices. Nabil's company debt = goods taken − money received from customers.
 7. Every new rule in `src/domain/` gets a Vitest test in the same PR.
 8. Domain code (`src/domain/`) is pure: no React, no Dexie, no Date.now() inside calculations
    (pass dates/ids in).

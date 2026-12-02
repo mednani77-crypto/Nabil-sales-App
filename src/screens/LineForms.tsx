@@ -1,12 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../db/db';
-import { DomainError, saveReceive, saveSale } from '../db/repo';
+import { DomainError, replaceReceive, replaceSale, saveReceive, saveSale } from '../db/repo';
 import { useData } from '../hooks/useData';
-import { balanceOf } from '../domain/balances';
-import { fmtMoney, parseBirr } from '../domain/money';
-import { COMPANY_BANKS, customerAccount, type CompanyBank, type PayDestination, type PayMode, type WalletKey } from '../domain/types';
-import { BANK_LABEL } from '../lib/labels';
+import { balanceOf, stockByItem } from '../domain/balances';
+import { fmtMoney, parseBirr, toBirrInput } from '../domain/money';
+import { customerAccount, type OpLine, type Operation, type PayMode } from '../domain/types';
 import { todayISO } from '../lib/dates';
 import { Icon } from '../ui/Icon';
 import { TopBar, useToast } from '../ui/kit';
@@ -41,22 +40,49 @@ function EmptyLines() {
   );
 }
 
-/* ================= SALE ================= */
-type Dest = WalletKey | 'company';
+/** Lines of a saved operation, back into editable form. */
+function toLineState(lines: OpLine[]): LineState[] {
+  return lines.map((l, i) => ({ key: `e${i}-${l.itemId}`, itemId: l.itemId, unitName: l.unitName, qty: String(l.qty), price: toBirrInput(l.unitPrice) }));
+}
+
+/** The operation being edited (?edit=<id>), and the app data as it would be without it,
+ *  so stock and balances shown in the form are right while correcting it. */
+function useEditing<T extends Operation['type']>(data: ReturnType<typeof useData>, type: T) {
+  const [params] = useSearchParams();
+  const id = params.get('edit');
+  const op = id ? (data.ops.find((o) => o.id === id && o.type === type) as Extract<Operation, { type: T }> | undefined) : undefined;
+  const view = useMemo(() => {
+    if (!op) return data;
+    const ops = data.ops.filter((o) => o.id !== op.id);
+    return { ...data, ops, stock: stockByItem(ops) };
+  }, [data, op]);
+  return { op, view };
+}
+
+/* ================= SALE (new or edit) ================= */
 
 export function SaleScreen() {
   const data = useData();
   const nav = useNavigate();
   const toast = useToast();
   const [params] = useSearchParams();
+  const { op: editing, view } = useEditing(data, 'sale');
   const [lines, setLines] = useState<LineState[]>([]);
   const [customerId, setCustomerId] = useState<string | null>(params.get('customer'));
   const [payMode, setPayMode] = useState<PayMode>(params.get('customer') ? 'credit' : 'cash');
   const [paidText, setPaidText] = useState('');
-  const [dest, setDest] = useState<Dest>('cash');
-  const [bank, setBank] = useState<CompanyBank>('cbe');
   const [picker, setPicker] = useState<'item' | 'customer' | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const filled = useRef(false);
+  useEffect(() => {
+    if (!editing || filled.current) return;
+    filled.current = true;
+    setLines(toLineState(editing.lines));
+    setCustomerId(editing.customerId);
+    setPayMode(editing.payMode);
+    if (editing.payMode === 'partial') setPaidText(toBirrInput(editing.paid));
+  }, [editing]);
 
   const customer = customerId ? data.customersById.get(customerId) : undefined;
   const total = linesTotalOf(lines);
@@ -69,15 +95,12 @@ export function SaleScreen() {
   };
 
   async function save() {
-    const destination: PayDestination | null = dest === 'company' ? { kind: 'company', bank } : { kind: 'wallet', wallet: dest };
     setBusy(true);
     try {
-      const r = await saveSale(
-        db,
-        { customerId, lines: toDraft(lines), payMode, paid: parseBirr(paidText) ?? 0, destination },
-        todayISO(),
-      );
-      nav(`/invoices/${r.op.id}?done=1`, { replace: true });
+      const draft = { customerId, lines: toDraft(lines), payMode, paid: parseBirr(paidText) ?? 0, destination: null };
+      const r = editing ? await replaceSale(db, editing.id, draft) : await saveSale(db, draft, todayISO());
+      if (editing) toast(`عُدّلت الفاتورة ${r.op.docNo}`);
+      nav(`/invoices/${r.op.id}${editing ? '' : '?done=1'}`, { replace: true });
     } catch (e) {
       toast(e instanceof DomainError ? e.errors.join('\n') : 'تعذّر حفظ الفاتورة', true);
     } finally {
@@ -87,14 +110,14 @@ export function SaleScreen() {
 
   return (
     <div className="anim">
-      <TopBar title="فاتورة بيع جديدة" />
+      <TopBar title={editing ? `تعديل الفاتورة ${editing.docNo}` : 'فاتورة بيع جديدة'} />
       <div className="page" style={{ paddingTop: 4 }}>
         <button className="card" onClick={() => setPicker('customer')} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', textAlign: 'right', cursor: 'pointer', minHeight: 64 }}>
           <span className="avatar"><Icon name="user" /></span>
           <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
             <span style={{ fontWeight: 600 }}>{customer ? customer.name : 'بدون عميل'}</span>
             <span className="sub num">
-              {customer ? `الرصيد الحالي: ${fmtBalance(balanceOf(data.ops, customerAccount(customer.id)))}` : 'بيع نقدي سريع — اختيار العميل اختياري'}
+              {customer ? `الرصيد الحالي: ${fmtBalance(balanceOf(view.ops, customerAccount(customer.id)))}` : 'بيع نقدي سريع — اختيار العميل اختياري'}
             </span>
           </span>
           <span style={{ fontSize: 13, color: 'var(--blue)', fontWeight: 600 }}>{customer ? 'تغيير' : 'اختيار'}</span>
@@ -102,7 +125,7 @@ export function SaleScreen() {
 
         {lines.length === 0 && <EmptyLines />}
         <QuickAdd data={data} onAdd={add} />
-        <LineEditor lines={lines} setLines={setLines} data={data} checkStock />
+        <LineEditor lines={lines} setLines={setLines} data={view} checkStock />
         <button className="btn btn-g" style={{ border: '2px dashed var(--ink)', background: 'transparent' }} onClick={() => setPicker('item')}>
           <Icon name="search" />
           بحث وإضافة صنف
@@ -126,26 +149,6 @@ export function SaleScreen() {
               <input className="inp num" inputMode="decimal" placeholder="0" value={paidText} onChange={(e) => setPaidText(e.target.value)} />
             </label>
           )}
-          {paid > 0 && (
-            <>
-              <span className="lbl">أين وصل المبلغ المدفوع؟</span>
-              <div className="chips">
-                {([['cash', 'نقد في اليد'], ['cbe', 'CBE الشخصي'], ['ebirr', 'Ebirr الشخصي'], ['company', 'حساب الشركة']] as [Dest, string][]).map(([k, label]) => (
-                  <button key={k} className={`chip${dest === k ? ' on' : ''}`} onClick={() => setDest(k)}>{label}</button>
-                ))}
-              </div>
-              {dest === 'company' && (
-                <>
-                  <div className="chips">
-                    {COMPANY_BANKS.map((bk) => (
-                      <button key={bk} className={`chip${bank === bk ? ' on' : ''}`} style={{ minHeight: 40, fontSize: 13 }} onClick={() => setBank(bk)}>{BANK_LABEL[bk]}</button>
-                    ))}
-                  </div>
-                  <div className="note blue">يُسجَّل تلقائيًا كسداد للشركة مرة واحدة فقط، ويُتابع كإشعار حتى تؤكده الشركة.</div>
-                </>
-              )}
-            </>
-          )}
           <div className="grid2" style={{ gap: 8 }}>
             <div style={{ background: 'var(--teal-soft)', borderRadius: 14, padding: '10px 12px' }}>
               <div style={{ fontSize: 12, color: 'var(--teal-ink)' }}>المدفوع</div>
@@ -156,6 +159,16 @@ export function SaleScreen() {
               <div className="num" style={{ fontWeight: 700, fontSize: 17 }}>{fmtMoney(rem)}</div>
             </div>
           </div>
+          {customer && total > 0 && (
+            <div className={`note ${rem > 0 ? 'red' : 'blue'} num`} style={{ fontSize: 13.5, fontWeight: 600 }}>
+              {rem === total
+                ? `ستُسجَّل كاملة دَينًا على ${customer.name}: ${fmtMoney(rem)} بر`
+                : rem > 0
+                  ? `${customer.name} دفع ${fmtMoney(paid)} الآن، ويبقى عليه ${fmtMoney(rem)} بر`
+                  : `${customer.name} دفع كامل المبلغ الآن — لن يبقى عليه شيء من هذه الفاتورة`}
+            </div>
+          )}
+          {paid > 0 && <div className="sub" style={{ fontSize: 12.5 }}>المبلغ المدفوع يُخصم مباشرة من دينك للشركة.</div>}
           {!customer && rem > 0 && (
             <div className="note amber">بيع آجل دون اسم: سيُنشأ دين مؤقت مستقل برقم خاص، يمكنك تسمية صاحبه لاحقًا.</div>
           )}
@@ -164,12 +177,12 @@ export function SaleScreen() {
       <div className="foot">
         <button className="btn btn-p btn-block" style={{ minHeight: 56, fontSize: 16 }} disabled={busy} onClick={save}>
           <Icon name="check" />
-          حفظ الفاتورة · <span className="num">{fmtMoney(total)}</span> بر
+          {editing ? 'حفظ التعديل' : 'حفظ الفاتورة'} · <span className="num">{fmtMoney(total)}</span> بر
         </button>
       </div>
 
       <ItemPicker open={picker === 'item'} onClose={() => setPicker(null)} data={data} onPick={(it) => { setLines(addOrIncrement(lines, it)); setPicker(null); }} />
-      <CustomerPicker open={picker === 'customer'} onClose={() => setPicker(null)} data={data} allowNone onPick={(c) => { setCustomerId(c?.id ?? null); setPicker(null); }} />
+      <CustomerPicker open={picker === 'customer'} onClose={() => setPicker(null)} data={data} allowNone onPick={(c) => { setCustomerId(c?.id ?? null); setPayMode(c ? 'credit' : 'cash'); setPicker(null); }} />
     </div>
   );
 }
@@ -183,18 +196,33 @@ export function ReceiveScreen() {
   const data = useData();
   const nav = useNavigate();
   const toast = useToast();
+  const { op: editing } = useEditing(data, 'receive');
   const [lines, setLines] = useState<LineState[]>([]);
   const [date, setDate] = useState(todayISO());
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const total = linesTotalOf(lines);
 
+  const filled = useRef(false);
+  useEffect(() => {
+    if (!editing || filled.current) return;
+    filled.current = true;
+    setLines(toLineState(editing.lines));
+    setDate(editing.date);
+  }, [editing]);
+
   async function save() {
     setBusy(true);
     try {
-      const op = await saveReceive(db, toDraft(lines), date);
-      toast(`تم الاستلام ${op.docNo}: +${fmtMoney(total)} بر على حسابك مع الشركة`);
-      nav('/truck', { replace: true });
+      if (editing) {
+        await replaceReceive(db, editing.id, toDraft(lines), date);
+        toast(`عُدّل الاستلام ${editing.docNo}`);
+        nav(-1);
+      } else {
+        const op = await saveReceive(db, toDraft(lines), date);
+        toast(`تم الاستلام ${op.docNo}: +${fmtMoney(total)} بر على حسابك مع الشركة`);
+        nav('/truck', { replace: true });
+      }
     } catch (e) {
       toast(e instanceof DomainError ? e.errors.join('\n') : 'تعذّر الحفظ', true);
     } finally {
@@ -204,7 +232,7 @@ export function ReceiveScreen() {
 
   return (
     <div className="anim">
-      <TopBar title="استلام بضاعة من الشركة" />
+      <TopBar title={editing ? `تعديل الاستلام ${editing.docNo}` : 'استلام بضاعة من الشركة'} />
       <div className="page" style={{ paddingTop: 4 }}>
         <div className="card pad">
           <label className="field">
@@ -224,7 +252,7 @@ export function ReceiveScreen() {
       <div className="foot">
         <button className="btn btn-d btn-block" style={{ minHeight: 56 }} disabled={busy} onClick={save}>
           <Icon name="check" />
-          حفظ الاستلام · <span className="num">{fmtMoney(total)}</span> بر
+          {editing ? 'حفظ التعديل' : 'حفظ الاستلام'} · <span className="num">{fmtMoney(total)}</span> بر
         </button>
       </div>
       <ItemPicker open={picker} onClose={() => setPicker(false)} data={data} onPick={(it) => { setLines(addOrIncrement(lines, it)); setPicker(false); }} />

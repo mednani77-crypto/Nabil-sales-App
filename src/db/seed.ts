@@ -1,5 +1,5 @@
 import type { AppDB } from './db';
-import { addCustomer, addItem, resetAll, saveCollection, saveCompanyPayment, saveCompanyReturn, saveCompanyReturnDecision, saveCustomerReturn, saveNoticeStatus, saveOpening, saveReceive, saveSale, saveTransfer } from './repo';
+import { addCustomer, addItem, resetAll, saveCollection, saveCompanyReturn, saveCompanyReturnDecision, saveCustomerReturn, saveOpening, saveReceive, saveSale } from './repo';
 import { addDaysISO, todayISO } from '../lib/dates';
 
 const b = (birr: number) => birr * 100;
@@ -28,14 +28,14 @@ export async function loadDemo(db: AppDB) {
   await saveOpening(
     db,
     {
-      company: b(274000),
+      company: b(250200),
       customers: [
         { customerId: abubakr.id, balance: b(18500) },
         { customerId: noor.id, balance: b(42300) },
         { customerId: hassan.id, balance: -b(1200) },
         { customerId: amal.id, balance: b(9800) },
       ],
-      wallets: { cash: b(12000), cbe: b(9500), ebirr: b(2300) },
+      wallets: { cash: 0, cbe: 0, ebirr: 0 },
       stock: [
         { itemId: oil.id, qty: 40 },
         { itemId: rice.id, qty: 6 },
@@ -59,36 +59,31 @@ export async function loadDemo(db: AppDB) {
     { itemId: rice.id, unitName: 'كنتال', qty: 1, unitPrice: b(14000) },
     { itemId: pasta.id, unitName: 'حبة', qty: 10, unitPrice: b(80) },
   ] }, d(-5));
-  await saveSale(db, { customerId: saeed.id, payMode: 'cash', paid: 0, destination: { kind: 'wallet', wallet: 'cash' }, lines: [
+  await saveSale(db, { customerId: saeed.id, payMode: 'cash', paid: 0, destination: null, lines: [
     { itemId: flour.id, unitName: 'جونية', qty: 1, unitPrice: b(4850) },
     { itemId: soap.id, unitName: 'كرتون', qty: 1, unitPrice: b(2900) },
     { itemId: pasta.id, unitName: 'كرتون', qty: 1, unitPrice: b(1500) },
   ] }, d(-3));
-  await saveSale(db, { customerId: fatima.id, payMode: 'partial', paid: b(3000), destination: { kind: 'wallet', wallet: 'ebirr' }, lines: [
+  await saveSale(db, { customerId: fatima.id, payMode: 'partial', paid: b(3000), destination: null, lines: [
     { itemId: sugar.id, unitName: 'جونية', qty: 1, unitPrice: b(7400) },
   ] }, d(-2));
   await saveSale(db, { customerId: abubakr.id, payMode: 'credit', paid: 0, destination: null, lines: [
     { itemId: oil.id, unitName: 'كرتون', qty: 2, unitPrice: b(6300) },
   ] }, d(-1));
-  await saveSale(db, { customerId: null, payMode: 'cash', paid: 0, destination: { kind: 'wallet', wallet: 'cash' }, lines: [
+  await saveSale(db, { customerId: null, payMode: 'cash', paid: 0, destination: null, lines: [
     { itemId: pasta.id, unitName: 'كرتون', qty: 2, unitPrice: b(1500) },
     { itemId: pasta.id, unitName: 'حبة', qty: 3, unitPrice: b(80) },
   ] }, d(-1));
-  await saveSale(db, { customerId: noor.id, payMode: 'cash', paid: 0, destination: { kind: 'company', bank: 'cbe' }, lines: [
+  await saveSale(db, { customerId: noor.id, payMode: 'cash', paid: 0, destination: null, lines: [
     { itemId: soap.id, unitName: 'كرتون', qty: 1, unitPrice: b(2900) },
   ] }, today);
   await saveSale(db, { customerId: null, payMode: 'credit', paid: 0, destination: null, lines: [
     { itemId: paste.id, unitName: 'كرتون', qty: 1, unitPrice: b(2160) },
   ] }, today);
 
-  // Money movements (phase 2)
-  const noorDirect = await saveCollection(db, { customerId: noor.id, amount: b(20000), destination: { kind: 'company', bank: 'cbe' }, ref: 'FT26288L2MPA' }, d(-10));
-  await saveNoticeStatus(db, noorDirect.id, 'sent');
-  await saveNoticeStatus(db, noorDirect.id, 'confirmed');
-  await saveCollection(db, { customerId: abubakr.id, amount: b(5000), destination: { kind: 'wallet', wallet: 'cash' } }, d(-1));
-  await saveTransfer(db, { from: 'cash', to: 'cbe', amount: b(15000) }, d(-1));
-  const pay = await saveCompanyPayment(db, { source: 'cbe', bank: 'cbe', amount: b(20000), ref: 'FT26297R3HTB' }, d(-1));
-  await saveNoticeStatus(db, pay.id, 'sent');
+  // Collections: every birr received pays the company at once
+  await saveCollection(db, { customerId: noor.id, amount: b(20000), destination: null }, d(-10));
+  await saveCollection(db, { customerId: abubakr.id, amount: b(5000), destination: null }, d(-1));
 
   // Returns (phase 4) — dated today by the repository
   const rc1 = await saveCompanyReturn(db, { lines: [{ itemId: paste.id, unitName: 'كرتون', qty: 2, unitPrice: b(2160) }], reason: 'تالف' });

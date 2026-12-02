@@ -1,14 +1,16 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { db } from '../db/db';
+import { deleteItem, DomainError, updateItem } from '../db/repo';
 import { useData } from '../hooks/useData';
 import { movesOfItem } from '../domain/balances';
-import { fmtMoney } from '../domain/money';
+import { fmtMoney, parseBirr, toBirrInput } from '../domain/money';
 import { decompose, stockValue } from '../domain/units';
-import type { Operation } from '../domain/types';
+import type { Item, Operation } from '../domain/types';
 import { fmtDate } from '../lib/dates';
 import { opLabel } from '../lib/describe';
 import { Icon } from '../ui/Icon';
-import { SearchField, TopBar } from '../ui/kit';
+import { SearchField, Sheet, TopBar, useToast } from '../ui/kit';
 import { NewItemSheet } from '../ui/pickers';
 
 export function TruckScreen() {
@@ -93,6 +95,7 @@ function moveLabel(op: Operation | undefined): string {
 export function ItemScreen() {
   const { id } = useParams();
   const data = useData();
+  const [editing, setEditing] = useState(false);
   const item = id ? data.itemsById.get(id) : undefined;
   if (!item) return data.loading ? null : <div className="page"><TopBar title="صنف" /><p className="sub">الصنف غير موجود</p></div>;
   const qty = data.stock.get(item.id) ?? 0;
@@ -103,8 +106,19 @@ export function ItemScreen() {
 
   return (
     <div className="anim">
-      <TopBar title={item.name} />
+      <TopBar title={item.name}>
+        <button className="icbtn" aria-label="تعديل الصنف" onClick={() => setEditing(true)}>
+          <Icon name="edit" />
+        </button>
+      </TopBar>
+      <ItemEditSheet open={editing} onClose={() => setEditing(false)} item={item} qty={qty} />
       <div className="page" style={{ paddingTop: 4 }}>
+        {item.deleted && (
+          <div className="note red" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ flex: 1 }}>هذا الصنف محذوف ولا يظهر في القوائم.</span>
+            <button className="chip" onClick={() => deleteItem(db, item.id, false)}>استعادة</button>
+          </div>
+        )}
         <div className="card pad" style={{ padding: 18, gap: 6 }}>
           <span className="lbl">المتوفر الآن</span>
           <span className="num" style={{ fontSize: 28, fontWeight: 700, color: 'var(--blue)' }}>{p.label}</span>
@@ -139,5 +153,61 @@ export function ItemScreen() {
         </div>
       </div>
     </div>
+  );
+}
+
+function ItemEditSheet({ open, onClose, item, qty }: { open: boolean; onClose: () => void; item: Item; qty: number }) {
+  const toast = useToast();
+  const nav = useNavigate();
+  const [name, setName] = useState(item.name);
+  const [min, setMin] = useState(String(Math.floor(item.minStock / item.units[0].factor) || ''));
+  const [prices, setPrices] = useState<Record<string, string>>(Object.fromEntries(item.units.map((u) => [u.name, toBirrInput(u.lastPrice)])));
+  const [ask, setAsk] = useState(false);
+
+  async function save() {
+    try {
+      const p: Record<string, number> = {};
+      for (const u of item.units) p[u.name] = parseBirr(prices[u.name] ?? '') ?? -1;
+      await updateItem(db, item.id, { name, minStock: (parseInt(min, 10) || 0) * item.units[0].factor, prices: p });
+      toast('حُفظ الصنف');
+      onClose();
+    } catch (e) {
+      toast(e instanceof DomainError ? e.errors.join('\n') : 'تعذّر الحفظ', true);
+    }
+  }
+  async function del() {
+    await deleteItem(db, item.id);
+    toast(`حُذف ${item.name}`);
+    nav('/truck', { replace: true });
+  }
+
+  return (
+    <Sheet open={open} onClose={onClose}>
+      <div style={{ padding: '4px 16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h2>تعديل الصنف</h2>
+        <label className="field"><span className="lbl">الاسم</span><input className="inp" value={name} onChange={(e) => setName(e.target.value)} /></label>
+        {item.units.map((u) => (
+          <label key={u.name} className="field">
+            <span className="lbl">سعر {u.name}</span>
+            <input className="inp num" inputMode="decimal" value={prices[u.name] ?? ''} onChange={(e) => setPrices({ ...prices, [u.name]: e.target.value })} />
+          </label>
+        ))}
+        <label className="field"><span className="lbl">تنبيه عندما يقل عن ({item.units[0].name})</span><input className="inp num" inputMode="numeric" value={min} onChange={(e) => setMin(e.target.value.replace(/\D/g, ''))} /></label>
+        <span className="sub" style={{ fontSize: 12 }}>حجم الوحدات لا يتغير. إن كان خاطئًا: احذف الصنف وأنشئه من جديد.</span>
+        <button className="btn btn-p" onClick={save}>حفظ</button>
+        {!item.deleted && !ask && (
+          <button className="btn btn-g" style={{ color: 'var(--red)', borderColor: '#e9a79f' }} onClick={() => setAsk(true)}>
+            <Icon name="trash" small />
+            حذف الصنف
+          </button>
+        )}
+        {ask && (
+          <div className="note red" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <span>يختفي الصنف من القوائم.{qty !== 0 ? ' الكمية الموجودة في الشاحنة تبقى محسوبة حتى تحذف عملياتها.' : ''}</span>
+            <button className="btn btn-d" style={{ background: 'var(--red)' }} onClick={del}>نعم، احذف الصنف</button>
+          </div>
+        )}
+      </div>
+    </Sheet>
   );
 }

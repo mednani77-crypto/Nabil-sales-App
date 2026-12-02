@@ -1,7 +1,6 @@
 import { lineAmount, type Santim } from './money';
 import {
   customerAccount,
-  walletAccount,
   WALLETS,
   type OpLine,
   type Operation,
@@ -38,38 +37,30 @@ export function postingsOf(op: Operation): Posting[] {
         dr(customerAccount(op.customerId), total);
         cr(customerAccount(op.customerId), op.paid);
       }
-      if (op.paid > 0 && op.destination) {
-        if (op.destination.kind === 'wallet') dr(walletAccount(op.destination.wallet), op.paid);
-        else cr('company', op.paid, { unconfirmed: true });
-      }
+      // Rule (Nov 2026, owner's decision): money Nabil receives counts as paid to the company at once.
+      cr('company', op.paid);
       break;
     }
 
     case 'opening':
       signed('company', op.company);
       for (const c of op.customers) signed(customerAccount(c.customerId), c.balance);
-      for (const w of WALLETS) dr(walletAccount(w), op.wallets[w] ?? 0);
+      // Legacy: cash Nabil held at the start counts as already paid to the company.
+      for (const w of WALLETS) cr('company', op.wallets?.[w] ?? 0);
       // Opening stock is intentionally NOT posted to the company account (spec rule 8).
       break;
 
     case 'collection':
+      // However the money arrived (cash, Nabil's bank, the company's bank), it pays the company.
       cr(customerAccount(op.customerId), op.amount);
-      if (op.destination.kind === 'wallet') dr(walletAccount(op.destination.wallet), op.amount);
-      else cr('company', op.amount, { unconfirmed: true });
+      cr('company', op.amount);
       break;
 
     case 'transfer':
-      cr(walletAccount(op.from), op.amount);
-      dr(walletAccount(op.to), op.amount);
-      break;
-
     case 'companyPayment':
-      cr(walletAccount(op.source), op.amount);
-      cr('company', op.amount, { unconfirmed: true });
-      break;
-
     case 'noticeStatus':
-      // Tracking only — never moves money. Confirmation is applied in balances.allPostings().
+      // Legacy operations from before Nov 2026 (wallets, payments to the company, notices).
+      // Collections already reduced the debt, so these no longer move money.
       break;
 
     case 'customerReturn': {
@@ -78,7 +69,7 @@ export function postingsOf(op: Operation): Posting[] {
       if (op.settle === 'cash') {
         // Cash handed back: the customer's credit is used up immediately.
         if (op.customerId) dr(customerAccount(op.customerId), value);
-        cr(walletAccount('cash'), value);
+        dr('company', value); // money given back is no longer "paid" to the company
       }
       break;
     }

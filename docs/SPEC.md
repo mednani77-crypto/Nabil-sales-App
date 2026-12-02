@@ -18,8 +18,11 @@ no salary, no forced day close.
 ## 2. Non-negotiable accounting rules
 
 1. **Append-only operations.** Every business event is one immutable `Operation` with a UUID
-   generated on the device. Operations are never edited or hard-deleted. A mistake is corrected
-   with a new operation (`void` referencing the original, or an adjusting operation).
+   generated on the device. Rows are never edited or hard-deleted. Nabil may still delete or edit
+   any operation, without restrictions (owner's decision, Dec 2026): **delete** appends a `void`;
+   the deleted operation and its void then drop out of every balance, stock figure, ledger and
+   statement as if neither happened (`liveOps`). **Edit** = void + the corrected operation, keeping
+   the original date and document number (`replacedBy` links them).
 2. **Balances are derived, never stored.** Stock, customer balances, wallets and the company
    account are computed from operations (`src/domain/postings.ts`). Caches are allowed only if
    they can be rebuilt from operations at any time.
@@ -29,11 +32,13 @@ no salary, no forced day close.
    an item's price later never changes history.
 5. **Prices are free.** Nabil types any price; the app only *suggests* the last price used.
    No price locks, no min/max.
-6. **A sale never reduces Nabil's company debt.** Only payments to the company and company-accepted
-   returns do.
-7. **No double counting.** A customer payment that lands directly in a company bank account is ONE
-   operation that credits the customer AND credits the company account (unconfirmed), and creates ONE
-   notice to track. Paying the company later must never touch customer balances.
+6. **Money from customers pays the company at once** (owner's decision, Dec 2026, replacing the
+   wallets / payment-to-company / bank-notice design of phases 2–3). The paid part of a sale and every
+   collection credit the customer (if any) and the company account in the same operation, however
+   the money arrived. Nabil's company debt = goods received − money received from customers −
+   company-accepted returns. If he sells above the company price, the difference also lowers the debt.
+7. **Legacy operations** (`transfer`, `companyPayment`, `noticeStatus`, wallet amounts in `opening`)
+   stay in storage and sync but no longer move money; opening wallet amounts count as already paid.
 8. **Opening stock is never charged to the company account** — it is assumed to be inside the
    opening company balance.
 9. **Idempotency.** Saving or syncing the same operation id twice is a no-op.
@@ -46,7 +51,6 @@ Every posting is `{ account, debit, credit }` in santim. Balance of an account =
 |---|---|---|
 | `company` | Nabil's running account at SYSCO | Nabil owes the company |
 | `customer:<id>` | One per customer (incl. temporary debts) | Customer owes Nabil |
-| `wallet:cash` / `wallet:cbe` / `wallet:ebirr` | Work money Nabil holds | Money on hand (work money only, not his whole bank balance) |
 
 Stock is tracked separately as `StockMove { itemId, qty (base units, signed) }`.
 
@@ -55,24 +59,20 @@ Stock is tracked separately as `StockMove { itemId, qty (base units, signed) }`.
 | Type | Stock | Postings |
 |---|---|---|
 | `receive` (goods from company) | + lines | company Dr total |
-| `sale` | − lines | customer Dr total (if customer). Paid part: if destination is a wallet → wallet Dr paid, customer Cr paid. If destination is a company bank → company Cr paid (unconfirmed) and customer Cr paid, plus a notice |
-| `collection` | — | customer Cr amount; wallet Dr amount, OR company Cr amount (unconfirmed) + notice |
-| `transfer` | — | wallet A Cr, wallet B Dr |
-| `companyPayment` | — | wallet Cr amount, company Cr amount (unconfirmed) + notice |
-| `noticeStatus` (phase 3) | — | none; moves notice `recorded → sent → confirmed` |
-| `customerReturn` | + if good, 0 if damaged | customer Cr value; if refunded in cash also customer Dr value + wallet:cash Cr value |
+| `sale` | − lines | customer Dr total (if customer); paid part: customer Cr paid + company Cr paid |
+| `collection` | — | customer Cr amount + company Cr amount |
+| `transfer`, `companyPayment`, `noticeStatus` | — | none (legacy, kept for old records) |
+| `customerReturn` | + if good, 0 if damaged | customer Cr value; if refunded in cash also customer Dr value + company Dr value |
 | `companyReturn` | − lines | none until accepted |
 | `companyReturnDecision` | + lines back if rejected | if accepted: company Cr value |
 | `stockCount` | ± differences | **none** (never touches money) |
-| `opening` | + opening stock | company / customers / wallets opening balances; no company debit for stock |
-| `void` | reverses the cancelled op (carries a copy of it) | exact mirror of its postings, dated on the cancel day; blocked if stock or a wallet would go negative |
+| `opening` | + opening stock | company / customers opening balances (legacy wallet amounts: company Cr); no company debit for stock |
+| `void` | deletes an op (carries a copy of it) | mirror of its postings; in practice both are left out of every figure. Never blocked. Deleting a company return also deletes its decision |
 
 Sale without a customer and with an unpaid remainder creates a **temporary customer**
 (`temp: true`, code `D-0001`, `D-0002`, …) in the same transaction, so anonymous debts never mix.
 The temporary customer can be renamed later; its id never changes.
 
-"Confirmed by company" is a property of the notice, not a separate posting. The company balance
-always includes unconfirmed payments; the UI shows "of which unconfirmed: X".
 
 ## 5. Units
 
@@ -132,7 +132,8 @@ always includes unconfirmed payments; the UI shows "of which unconfirmed: X".
 | 4 | Customer returns (good/damaged, balance/cash, from invoice), company returns with accept/reject, stock count, opening balances form, safe cancel (`void`) with operation page | **done** |
 | 5 | Email/password account, background sync engine (ops union, master LWW, photos), device codes, PIN app lock, JSON backup/restore. Cloud schema in `supabase/migrations/`. Project `nabil-sales` (ap-south-1) created, schema applied, public settings in `.env.production` | done |
 | 6 | Statements PDF in 5 languages (ar/en/so/am/om; browser renders the pages, `html-to-image` → `jspdf`, so Arabic and Ethiopic shape correctly), `/reports` screen with period picker, 7 report tables and one-file Excel export (`xlsx`, lazy-loaded). Share sheet on Android via Capacitor Filesystem+Share. so/am/om wording needs a native-speaker review | done |
-| 7 | Two-week parallel run with Nabil's paper notebook | |
+| 7 | Two-week parallel run with Nabil's paper notebook | in progress |
+| 7a | Nabil's simplification (Dec 2026): money from customers pays the company; wallets, payments to the company and notices removed; delete/edit anything; edit customers and items | done |
 
 ## 10. Definition of done for every phase
 

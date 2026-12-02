@@ -32,6 +32,8 @@ export interface Item {
   units: Unit[];
   /** Alert threshold in base units (0 = no alert). */
   minStock: number;
+  /** Deleted by Nabil: hidden from lists; kept so old operations still show its name. */
+  deleted?: boolean;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }
@@ -43,6 +45,8 @@ export interface Customer {
   area?: string;
   /** Anonymous credit sale; renamable later, id never changes. */
   temp?: boolean;
+  /** Deleted by Nabil: hidden from lists; kept so old operations still show the name. */
+  deleted?: boolean;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }
@@ -96,6 +100,17 @@ export interface OpeningOp extends OpBase {
 
 /** Money received from a customer. Into a wallet, or straight into a company bank account
  *  (then it ALSO counts as a payment to the company — one operation, never two). */
+/** "Paid for N units of an item": how Nabil counts payments (e.g. حق 2 كنتال رز).
+ *  Snapshot of the item, unit and price used; amount = qty × unitPrice. */
+export interface GoodsRef {
+  itemId: string;
+  itemName: string;
+  unitName: string;
+  factor: number;
+  qty: number;
+  unitPrice: Santim;
+}
+
 export interface CollectionOp extends OpBase {
   type: 'collection';
   customerId: string;
@@ -104,6 +119,8 @@ export interface CollectionOp extends OpBase {
   ref?: string;
   /** Optional link to a specific invoice (operation id). By default it reduces the total balance. */
   invoiceOpId?: string;
+  /** Entered as a quantity of goods instead of a plain amount. */
+  goods?: GoodsRef;
 }
 
 /** Move work money between Nabil's own wallets. Never touches the company account. */
@@ -121,6 +138,8 @@ export interface CompanyPaymentOp extends OpBase {
   bank: CompanyBank;
   amount: Santim;
   ref?: string;
+  /** Entered as a quantity of goods instead of a plain amount. */
+  goods?: GoodsRef;
 }
 
 /** Tracking state of a bank-transfer notice (the transfer itself is another operation).
@@ -176,11 +195,14 @@ export interface StockCountOp extends OpBase {
   adjustments: StockAdjustment[];
 }
 
-/** Cancels a mistaken operation by reversing it. The original stays in history. */
+/** Deletes an operation (append-only): the operation and this void both drop out of every
+ *  balance, stock figure and statement, as if neither had happened. */
 export interface VoidOp extends OpBase {
   type: 'void';
   targetOpId: string;
   reason: string;
+  /** Set when the deletion is part of an edit: the id of the corrected operation. */
+  replacedBy?: string;
   /** Copy of the cancelled operation, so the reversal is self-contained. */
   target: VoidableOp;
 }
@@ -194,12 +216,12 @@ export type VoidableOp =
   | CompanyPaymentOp
   | CustomerReturnOp
   | CompanyReturnOp
+  | CompanyReturnDecisionOp
   | StockCountOp;
 
 export type Operation =
   | VoidableOp
   | NoticeStatusOp
-  | CompanyReturnDecisionOp
   | VoidOp;
 export type OperationType = Operation['type'];
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { db } from '../db/db';
 import {
@@ -7,22 +7,22 @@ import {
   saveCompanyReturn,
   saveCompanyReturnDecision,
   saveCustomerReturn,
+  replaceOpening,
   saveOpening,
   saveStockCount,
-  saveVoid,
 } from '../db/repo';
 import { useData } from '../hooks/useData';
 import { voidedIds } from '../domain/balances';
 import { fmtMoney, parseBirr, toBirrInput } from '../domain/money';
 import { linesTotal } from '../domain/postings';
-import { canVoid, companyReturnStates } from '../domain/stockOps';
+import { companyReturnStates } from '../domain/stockOps';
 import { decompose } from '../domain/units';
-import { WALLETS, type OpeningOp, type Operation, type SaleOp, type WalletKey } from '../domain/types';
+import { type OpeningOp, type Operation, type SaleOp } from '../domain/types';
 import { fmtDate, fmtTime, todayISO } from '../lib/dates';
 import { opLabel } from '../lib/describe';
-import { BANK_LABEL, WALLET_LABEL } from '../lib/labels';
+import { OpActions } from '../ui/OpActions';
 import { Icon } from '../ui/Icon';
-import { Sheet, TopBar, useToast } from '../ui/kit';
+import { TopBar, useToast } from '../ui/kit';
 import { addOrIncrement, LineEditor, linesTotalOf, newLine, toDraft, type LineState } from '../ui/LineEditor';
 import { CustomerPicker, ItemPicker, NewItemSheet } from '../ui/pickers';
 import { fmtBalance } from './LineForms';
@@ -322,18 +322,42 @@ export function OpeningScreen() {
   const data = useData();
   const nav = useNavigate();
   const toast = useToast();
+  const [params] = useSearchParams();
   const voided = voidedIds(data.ops);
   const existing = data.ops.find((o): o is OpeningOp => o.type === 'opening' && !voided.has(o.id));
+  const editing = existing && params.get('edit') === existing.id ? existing : undefined;
   const [date, setDate] = useState(todayISO());
   const [coDir, setCoDir] = useState<'owe' | 'credit'>('owe');
   const [coAmt, setCoAmt] = useState('');
-  const [wallets, setWallets] = useState<Record<WalletKey, string>>({ cash: '', cbe: '', ebirr: '' });
   const [custs, setCusts] = useState<CustRow[]>([{ key: 'k0', name: '', amount: '', dir: 'debt' }]);
   const [stock, setStock] = useState<Record<string, { full: string; loose: string }>>({});
   const [newItem, setNewItem] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  if (existing) {
+  // Editing: fill the form once with the saved opening. Cash held at the start (old versions
+  // asked for it) is folded into the company balance, which is what it means now.
+  const filled = useRef(false);
+  useEffect(() => {
+    if (!editing || filled.current) return;
+    filled.current = true;
+    const held = Object.values(editing.wallets ?? {}).reduce((t, v) => t + (v ?? 0), 0);
+    const co = editing.company - held;
+    setDate(editing.date);
+    setCoDir(co >= 0 ? 'owe' : 'credit');
+    setCoAmt(co ? toBirrInput(Math.abs(co)) : '');
+    if (editing.customers.length)
+      setCusts(editing.customers.map((c, i) => ({ key: `e${i}`, customerId: c.customerId, name: data.customersById.get(c.customerId)?.name ?? '', amount: toBirrInput(Math.abs(c.balance)), dir: c.balance >= 0 ? 'debt' : 'credit' })));
+    const st: Record<string, { full: string; loose: string }> = {};
+    for (const x of editing.stock) {
+      const it = data.itemsById.get(x.itemId);
+      if (!it) continue;
+      const f = it.units[0].factor;
+      st[x.itemId] = it.units.length > 1 ? { full: String(Math.floor(x.qty / f)), loose: String(x.qty % f || '') } : { full: String(x.qty), loose: '' };
+    }
+    setStock(st);
+  }, [editing, data.customersById, data.itemsById]);
+
+  if (existing && !editing) {
     return (
       <div className="anim">
         <TopBar title="الأرصدة الافتتاحية" />
@@ -341,9 +365,8 @@ export function OpeningScreen() {
           <div className="card pad">
             <b>مسجلة بتاريخ <span className="num">{fmtDate(existing.date)}</span></b>
             <span className="sub num">دين الشركة {fmtMoney(existing.company)} · عملاء {existing.customers.length} · أصناف {existing.stock.length}</span>
-            <span className="sub">لتعديلها: ألغِ هذه العملية من صفحتها ثم أعد إدخالها. الإلغاء يُحفظ في السجل ولا يمحو شيئًا.</span>
-            <Link className="btn btn-g" to={`/op/${existing.id}`}>فتح العملية</Link>
           </div>
+          <OpActions op={existing} data={data} />
         </div>
       </div>
     );
@@ -366,16 +389,14 @@ export function OpeningScreen() {
         const c = r.customerId ? data.customersById.get(r.customerId) : await addCustomer(db, { name: r.name });
         if (c) customers.push({ customerId: c.id, balance: r.dir === 'debt' ? amt : -amt });
       }
-      await saveOpening(
-        db,
-        {
-          company: (coDir === 'owe' ? 1 : -1) * (parseBirr(coAmt) ?? 0),
-          customers,
-          wallets: { cash: parseBirr(wallets.cash) ?? 0, cbe: parseBirr(wallets.cbe) ?? 0, ebirr: parseBirr(wallets.ebirr) ?? 0 },
-          stock: data.items.map((it) => ({ itemId: it.id, qty: stockQty(it.id) })).filter((s) => s.qty > 0),
-        },
-        date,
-      );
+      const draft = {
+        company: (coDir === 'owe' ? 1 : -1) * (parseBirr(coAmt) ?? 0),
+        customers,
+        wallets: { cash: 0, cbe: 0, ebirr: 0 },
+        stock: data.items.map((it) => ({ itemId: it.id, qty: stockQty(it.id) })).filter((s) => s.qty > 0),
+      };
+      if (editing) await replaceOpening(db, editing.id, draft);
+      else await saveOpening(db, draft, date);
       toast('حُفظت الأرصدة الافتتاحية');
       nav('/', { replace: true });
     } catch (e) {
@@ -389,7 +410,7 @@ export function OpeningScreen() {
 
   return (
     <div className="anim">
-      <TopBar title="الأرصدة الافتتاحية" />
+      <TopBar title={editing ? 'تعديل الأرصدة الافتتاحية' : 'الأرصدة الافتتاحية'} />
       <div className="page" style={{ paddingTop: 4 }}>
         <div className="note blue">أدخل وضعك يوم بدء استخدام التطبيق. كل ما قبل هذا التاريخ يدخل هنا كرصيد، وكل ما بعده يُسجّل كحركات.</div>
         <label className="field">
@@ -404,20 +425,10 @@ export function OpeningScreen() {
             <button className={coDir === 'credit' ? 'on' : ''} onClick={() => setCoDir('credit')}>لصالحي</button>
           </div>
           <input className="inp num" inputMode="decimal" placeholder="0" aria-label="رصيد الشركة" value={coAmt} onChange={(e) => setCoAmt(e.target.value)} style={{ fontSize: 22, fontWeight: 700 }} />
-          <div className="sub" style={{ fontSize: 12.5 }}>هذا الرقم يشمل عادةً قيمة البضاعة الموجودة في الشاحنة، لذلك لا يُحمَّل المخزون الافتتاحي على حسابك مرة ثانية.</div>
+          <div className="sub" style={{ fontSize: 12.5 }}>هذا الرقم يشمل عادةً قيمة البضاعة الموجودة في الشاحنة، لذلك لا يُحمَّل المخزون الافتتاحي على حسابك مرة ثانية. وإن كان معك مال من العملاء لم تسلّمه بعد فاطرحه منه.</div>
         </div>
 
-        <div className="sec">٢. أموال العمل لديك</div>
-        <div className="card pad">
-          {WALLETS.map((w) => (
-            <label key={w} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <span style={{ flex: 1, fontWeight: 600 }}>{WALLET_LABEL[w]}</span>
-              <input className="inp num" inputMode="decimal" placeholder="0" value={wallets[w]} onChange={(e) => setWallets({ ...wallets, [w]: e.target.value })} style={{ width: 140, textAlign: 'left' }} />
-            </label>
-          ))}
-        </div>
-
-        <div className="sec">٣. أرصدة العملاء</div>
+        <div className="sec">٢. أرصدة العملاء</div>
         {custs.map((r, i) => (
           <div key={r.key} className="card pad" style={{ padding: 12, gap: 8 }}>
             <div style={{ display: 'flex', gap: 8 }}>
@@ -437,7 +448,7 @@ export function OpeningScreen() {
         <datalist id="cust-names">{data.customers.map((c) => <option key={c.id} value={c.name} />)}</datalist>
         <button className="btn btn-g" style={{ borderStyle: 'dashed' }} onClick={() => setCusts([...custs, { key: 'k' + Date.now(), name: '', amount: '', dir: 'debt' }])}>+ عميل آخر</button>
 
-        <div className="sec">٤. كميات الشاحنة الفعلية</div>
+        <div className="sec">٣. كميات الشاحنة الفعلية</div>
         {data.items.map((it) => {
           const multi = it.units.length > 1;
           const s = stock[it.id] ?? { full: '', loose: '' };
@@ -455,34 +466,21 @@ export function OpeningScreen() {
         <div className="sub num">قيمة المخزون للعرض فقط: {fmtMoney(stockValue)} بر — لن تُضاف إلى دين الشركة.</div>
       </div>
       <div className="foot">
-        <button className="btn btn-p btn-block" style={{ minHeight: 56 }} disabled={busy} onClick={save}>حفظ الأرصدة الافتتاحية</button>
+        <button className="btn btn-p btn-block" style={{ minHeight: 56 }} disabled={busy} onClick={save}>{editing ? 'حفظ التعديل' : 'حفظ الأرصدة الافتتاحية'}</button>
       </div>
       <NewItemSheet open={newItem} onClose={() => setNewItem(false)} onCreated={() => setNewItem(false)} />
     </div>
   );
 }
 
-/* ================= OPERATION DETAIL + VOID ================= */
+/* ================= OPERATION DETAIL: edit / delete ================= */
 export function OperationScreen() {
   const { id } = useParams();
   const data = useData();
-  const toast = useToast();
-  const [ask, setAsk] = useState(false);
-  const [reason, setReason] = useState('');
   const op = data.ops.find((o) => o.id === id);
   if (!op) return data.loading ? null : <div className="page"><TopBar title="عملية" /><p className="sub">العملية غير موجودة</p></div>;
   const voidOp = data.ops.find((o) => o.type === 'void' && o.targetOpId === op.id);
-  const blocked = canVoid(op, data.ops);
-
-  async function doVoid() {
-    try {
-      await saveVoid(db, op!.id, reason);
-      setAsk(false);
-      toast('أُلغيت العملية — عُكست آثارها وبقيت في السجل');
-    } catch (e) {
-      toast(errText(e), true);
-    }
-  }
+  const replacement = voidOp && voidOp.type === 'void' && voidOp.replacedBy ? voidOp.replacedBy : null;
 
   return (
     <div className="anim">
@@ -491,33 +489,20 @@ export function OperationScreen() {
         <div className="card pad" style={{ padding: 18 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <b style={{ fontSize: 17, flex: 1 }}>{opLabel(op)}</b>
-            {voidOp && <span className="pill red">ملغاة</span>}
+            {voidOp && <span className="pill red">{replacement ? 'عُدّلت' : 'محذوفة'}</span>}
           </div>
           <span className="sub num">{fmtDate(op.date)} · سُجّلت {fmtTime(op.createdAt)}</span>
           <OpDetails op={op} data={data} />
-          {op.type === 'sale' && <Link to={`/invoices/${op.id}`}>عرض الفاتورة</Link>}
+          {op.type === 'sale' && !voidOp && <Link to={`/invoices/${op.id}`}>عرض الفاتورة</Link>}
           {op.type === 'void' && <Link to={`/op/${op.targetOpId}`}>العملية الأصلية</Link>}
         </div>
-        {voidOp && voidOp.type === 'void' && (
-          <div className="note red">أُلغيت بتاريخ <span className="num">{fmtDate(voidOp.date)}</span> · السبب: {voidOp.reason}</div>
+        {voidOp && !replacement && <div className="note red">حُذفت هذه العملية — لا تُحتسب في أي رصيد أو مخزون.</div>}
+        {replacement && <Link className="btn btn-g" to={`/op/${replacement}`}>عرض النسخة المعدّلة</Link>}
+        {!voidOp && <OpActions op={op} data={data} after="/" />}
+        {!voidOp && op.type !== 'void' && !['sale', 'receive', 'collection', 'opening'].includes(op.type) && (
+          <div className="sub" style={{ fontSize: 12.5 }}>لتغييرها: احذفها ثم سجّلها من جديد.</div>
         )}
-        {!voidOp && !blocked && (
-          <button className="btn btn-g" style={{ color: 'var(--red)', borderColor: '#e9a79f' }} onClick={() => setAsk(true)}>
-            <Icon name="close" small />
-            إلغاء هذه العملية
-          </button>
-        )}
-        {!voidOp && blocked && op.type !== 'void' && <div className="sub" style={{ fontSize: 12.5 }}>{blocked}</div>}
       </div>
-      <Sheet open={ask} onClose={() => setAsk(false)}>
-        <div style={{ padding: '4px 16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <h2>إلغاء العملية</h2>
-          <div className="sub" style={{ lineHeight: 1.7 }}>تُعكس كل آثارها على المخزون والأرصدة بعملية إلغاء مؤرخة اليوم، وتبقى العملية الأصلية ظاهرة في السجل.</div>
-          <input className="inp" placeholder="السبب (اختياري) — مثل: خطأ في الكمية" value={reason} onChange={(e) => setReason(e.target.value)} />
-          <button className="btn btn-d" onClick={doVoid}>تأكيد الإلغاء</button>
-          <button className="btn btn-g" onClick={() => setAsk(false)}>تراجع</button>
-        </div>
-      </Sheet>
     </div>
   );
 }
@@ -532,9 +517,8 @@ function OpDetails({ op, data }: { op: Operation; data: ReturnType<typeof useDat
         <span key={i} className="num">{l.itemName}: {l.qty} {l.unitName} × {fmtMoney(l.unitPrice)} = {fmtMoney(l.qty * l.unitPrice)}</span>
       ))}
       {lines && <b className="num">الإجمالي: {fmtMoney(linesTotal(lines))} بر</b>}
-      {op.type === 'collection' && <span className="num">المبلغ: {fmtMoney(op.amount)} · {op.destination.kind === 'wallet' ? WALLET_LABEL[op.destination.wallet] : `${BANK_LABEL[op.destination.bank]} (الشركة)`}{op.ref ? ` · ${op.ref}` : ''}</span>}
-      {op.type === 'transfer' && <span className="num">المبلغ: {fmtMoney(op.amount)}</span>}
-      {op.type === 'companyPayment' && <span className="num">المبلغ: {fmtMoney(op.amount)} · من {WALLET_LABEL[op.source]} · {BANK_LABEL[op.bank]}{op.ref ? ` · ${op.ref}` : ''}</span>}
+      {op.type === 'collection' && <span className="num">المبلغ: {fmtMoney(op.amount)}{op.goods ? ` · حق ${op.goods.qty} ${op.goods.unitName} ${op.goods.itemName}` : ''}</span>}
+      {(op.type === 'transfer' || op.type === 'companyPayment') && <span className="num">المبلغ: {fmtMoney(op.amount)} — عملية قديمة لم تعد تُحتسب</span>}
       {op.type === 'customerReturn' && <span>{op.condition === 'good' ? 'صالح — عاد للشاحنة' : 'تالف'} · {op.settle === 'balance' ? 'خُصم من الرصيد' : 'رُدّ نقدًا'}</span>}
       {op.type === 'companyReturn' && <span>السبب: {op.reason}</span>}
       {op.type === 'stockCount' && op.adjustments.map((a, i) => {
@@ -542,9 +526,9 @@ function OpDetails({ op, data }: { op: Operation; data: ReturnType<typeof useDat
         return <span key={i} className="num">{a.itemName}: {it ? decompose(it, a.recorded).label : a.recorded} ← {it ? decompose(it, a.actual).label : a.actual} · {a.reason}</span>;
       })}
       {op.type === 'opening' && (
-        <span className="num">دين الشركة {fmtMoney(op.company)} · نقد {fmtMoney(op.wallets.cash)} · CBE {fmtMoney(op.wallets.cbe)} · Ebirr {fmtMoney(op.wallets.ebirr)} · عملاء {op.customers.length} · أصناف {op.stock.length}</span>
+        <span className="num">دين الشركة {fmtMoney(op.company)} · عملاء {op.customers.length} · أصناف {op.stock.length}</span>
       )}
-      {op.type === 'void' && <span>السبب: {op.reason}</span>}
+      {op.type === 'void' && <span>{op.replacedBy ? 'تعديل' : 'حذف'}</span>}
     </div>
   );
 }
