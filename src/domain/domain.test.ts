@@ -107,7 +107,7 @@ describe('receive goods', () => {
 });
 
 describe('opening balances', () => {
-  it('does not charge opening stock to the company account', () => {
+  it('does not charge opening stock to the company account; cash already held counts as paid', () => {
     const r = buildOpening(
       {
         company: b(412000),
@@ -119,17 +119,17 @@ describe('opening balances', () => {
     );
     if (!r.ok) throw new Error();
     const ops = [r.value];
-    expect(companySummary(ops).balance).toBe(b(412000));
+    expect(companySummary(ops).balance).toBe(b(412000 - 100));
     expect(stockByItem(ops).get('oil')).toBe(64);
     expect(balanceOf(ops, 'customer:c4')).toBe(-b(1200));
-    expect(balanceOf(ops, 'wallet:cash')).toBe(b(100));
+    expect([...balances(ops).keys()].some((k) => k.startsWith('wallet'))).toBe(false);
   });
 });
 
 describe('sales', () => {
   const base = () => [receive([{ itemId: 'oil', unitName: 'كرتون', qty: 10, unitPrice: b(6300) }])];
 
-  it('cash sale: stock down, cash wallet up, company debt unchanged', () => {
+  it('cash sale: stock down, and the money received lowers the company debt at once', () => {
     const ops = base();
     const r = sale(ops, {
       customerId: null,
@@ -141,8 +141,7 @@ describe('sales', () => {
     if (!r.ok) throw new Error(r.errors.join());
     ops.push(r.value.op);
     expect(stockByItem(ops).get('oil')).toBe(48);
-    expect(balanceOf(ops, 'wallet:cash')).toBe(b(12600));
-    expect(companySummary(ops).balance).toBe(b(63000));
+    expect(companySummary(ops).balance).toBe(b(63000 - 12600));
     expect(r.value.tempCustomer).toBeUndefined();
   });
 
@@ -162,7 +161,7 @@ describe('sales', () => {
     expect(companySummary(ops).balance).toBe(b(63000));
   });
 
-  it('partial sale paid into a company bank: one operation credits customer and company once', () => {
+  it('partial sale: the part paid lowers both the customer and the company, wherever it was paid', () => {
     const ops = base();
     const r = sale(ops, {
       customerId: 'c1',
@@ -174,7 +173,7 @@ describe('sales', () => {
     if (!r.ok) throw new Error(r.errors.join());
     ops.push(r.value.op);
     expect(balanceOf(ops, 'customer:c1')).toBe(b(7600));
-    expect(companySummary(ops)).toEqual({ balance: b(58000), unconfirmed: b(5000) });
+    expect(companySummary(ops)).toEqual({ balance: b(58000), unconfirmed: 0 });
     const wallets = [...balances(ops).keys()].filter((k) => k.startsWith('wallet'));
     expect(wallets).toEqual([]);
   });
@@ -215,11 +214,11 @@ describe('sales', () => {
     expect(r.ok).toBe(false);
   });
 
-  it('validates partial payments and destinations', () => {
+  it('validates partial payments; where the money went is no longer asked', () => {
     const ops = base();
     const line = [{ itemId: 'oil', unitName: 'كرتون', qty: 1, unitPrice: b(6300) }];
-    expect(sale(ops, { customerId: 'c1', lines: line, payMode: 'partial', paid: b(6300), destination: { kind: 'wallet', wallet: 'cash' } }).ok).toBe(false);
-    expect(sale(ops, { customerId: 'c1', lines: line, payMode: 'cash', paid: 0, destination: null }).ok).toBe(false);
+    expect(sale(ops, { customerId: 'c1', lines: line, payMode: 'partial', paid: b(6300), destination: null }).ok).toBe(false);
+    expect(sale(ops, { customerId: 'c1', lines: line, payMode: 'cash', paid: 0, destination: null }).ok).toBe(true);
     expect(sale(ops, { customerId: 'c1', lines: [], payMode: 'credit', paid: 0, destination: null }).ok).toBe(false);
   });
 
@@ -247,14 +246,14 @@ describe('integrity', () => {
     expect(companySummary([op, op]).balance).toBe(b(37000));
   });
 
-  it('company debt equals stock + receivables + work money when selling at the charged price', () => {
+  it('company debt equals stock + receivables when selling at the charged price', () => {
     const ops: Operation[] = [receive([{ itemId: 'rice', unitName: 'كنتال', qty: 3, unitPrice: b(14000) }])];
-    const s1 = sale(ops, { customerId: 'c1', lines: [{ itemId: 'rice', unitName: 'جونية', qty: 3, unitPrice: b(3500) }], payMode: 'partial', paid: b(4000), destination: { kind: 'wallet', wallet: 'ebirr' } });
+    const s1 = sale(ops, { customerId: 'c1', lines: [{ itemId: 'rice', unitName: 'جونية', qty: 3, unitPrice: b(3500) }], payMode: 'partial', paid: b(4000), destination: null });
     if (!s1.ok) throw new Error(s1.errors.join());
     ops.push(s1.value.op);
     const bal = balances(ops);
     const stockVal = stockValue(rice, stockByItem(ops).get('rice')!);
-    const covered = stockVal + (bal.get('customer:c1') ?? 0) + (bal.get('wallet:ebirr') ?? 0);
+    const covered = stockVal + (bal.get('customer:c1') ?? 0);
     expect(covered).toBe(companySummary(ops).balance);
   });
 

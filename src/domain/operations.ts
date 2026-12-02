@@ -115,7 +115,6 @@ export function buildSale(
     if (!Number.isInteger(paid) || paid <= 0) errors.push('أدخل المبلغ المدفوع الآن');
     else if (paid >= total) errors.push(`المدفوع (${fmtMoney(paid)}) يساوي الإجمالي أو أكثر — اختر «نقدي»`);
   }
-  if (paid > 0 && !draft.destination) errors.push('حدد أين وصل المبلغ المدفوع');
   if (errors.length) return { ok: false, errors };
 
   let customerId = draft.customerId;

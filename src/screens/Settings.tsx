@@ -242,7 +242,7 @@ function BackupCard() {
     <div className="card pad" style={{ gap: 10 }}>
       <b>النسخ الاحتياطي</b>
       <span className="sub" style={{ fontSize: 12.5 }}>
-        ملف واحد فيه كل العمليات والعملاء والأصناف وصور الإشعارات. الاستعادة تدمج ولا تحذف شيئًا.
+        ملف واحد فيه كل العمليات والعملاء والأصناف والصور. الاستعادة تدمج ولا تحذف شيئًا.
         {last ? ` آخر نسخة: ${fmtDate(last.slice(0, 10))}.` : ''}
       </span>
       <div className="grid2" style={{ gap: 8 }}>

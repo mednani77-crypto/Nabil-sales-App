@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildGoodsRef, goodsLabel, goodsPrice } from './goods';
-import { buildCollection, buildCompanyPayment } from './moneyOps';
+import { buildGoodsRef, goodsPrice } from './goods';
+import { buildCollection } from './moneyOps';
 import { buildReceive, buildSale } from './operations';
 import { balances } from './balances';
 import type { Item, Operation } from './types';
@@ -34,21 +34,19 @@ describe('payments counted in goods', () => {
     expect(goodsPrice([], rice, 'كنتال', { customerId: 'x' })).toBe(b(18000)); // fallback: unit's last price
   });
 
-  it("works through Nabil's example: 1 quintal left with Khaled, 1 quintal owed to the company", () => {
+  it("works through Nabil's example: 1 quintal left with Khaled, and that is all he still owes the company", () => {
     const o = example();
     const pay = (customerId: string, qty: number) => {
       const g = buildGoodsRef(rice, 'كنتال', qty, goodsPrice(o, rice, 'كنتال', { customerId }));
-      o.push(ok(buildCollection({ customerId, amount: g.qty * g.unitPrice, destination: { kind: 'wallet', wallet: 'cash' }, goods: g }, ctx('2026-11-03'))));
+      o.push(ok(buildCollection({ customerId, amount: g.qty * g.unitPrice, destination: null, goods: g }, ctx('2026-11-03'))));
     };
     pay('khaled', 1);
     pay('mohamed', 2);
-    const g = buildGoodsRef(rice, 'كنتال', 3, goodsPrice(o, rice, 'كنتال', 'company'));
-    o.push(ok(buildCompanyPayment({ source: 'cash', bank: 'cbe', amount: g.qty * g.unitPrice, goods: g }, balances(o), ctx('2026-11-04'))));
     const bal = balances(o);
     expect(bal.get('customer:khaled')).toBe(b(18800));
     expect(bal.get('customer:mohamed') ?? 0).toBe(0);
-    expect(bal.get('company')).toBe(b(18000));
-    expect(goodsLabel(g)).toBe('حق 3 كنتال رز');
+    // took 4 × 18,000; received 3 × 18,800 from customers → what remains is Khaled's quintal (at cost, less the margin)
+    expect(bal.get('company')).toBe(b(4 * 18000 - 3 * 18800));
   });
 
   it('rejects a goods payment whose amount does not match quantity × price', () => {

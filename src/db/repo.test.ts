@@ -1,9 +1,9 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { AppDB } from './db';
-import { addCustomer, addItem, DomainError, saveReceive, saveSale, stamp } from './repo';
+import { addCustomer, addItem, DomainError, replaceCollection, replaceReceive, replaceSale, saveCollection, saveCompanyReturn, saveCompanyReturnDecision, saveReceive, saveSale, saveVoid, stamp } from './repo';
 import { loadDemo } from './seed';
-import { balanceOf, balances, companySummary, stockByItem } from '../domain/balances';
+import { balanceOf, balances, companySummary, ledger, liveOps, stockByItem } from '../domain/balances';
 import { stockValue } from '../domain/units';
 import { pendingCompanyReturnsValue } from '../domain/stockOps';
 
@@ -50,7 +50,8 @@ describe('repository', () => {
     const ops = await db.operations.toArray();
     expect(ops.length).toBeGreaterThan(5);
     const company = companySummary(ops);
-    expect(company.unconfirmed).toBe(b(22900));
+    expect(company.unconfirmed).toBe(0);
+    expect([...balances(ops).keys()].some((k) => k.startsWith('wallet'))).toBe(false);
     for (const [, qty] of stockByItem(ops)) expect(qty).toBeGreaterThanOrEqual(0);
     expect((await db.customers.toArray()).some((c) => c.temp)).toBe(true);
     // Demo is consistent: what Nabil holds covers the company debt up to small price differences.
@@ -61,5 +62,53 @@ describe('repository', () => {
     for (const [k, v] of bal) if (k !== 'company') covered += v;
     covered += pendingCompanyReturnsValue(ops);
     expect(Math.abs(company.balance - covered)).toBeLessThan(b(1000));
+  });
+
+  it('edits a sale: same number and date, new lines, old one gone from every figure', async () => {
+    const db = freshDb();
+    const oil = await addItem(db, { name: 'زيت', units: [{ name: 'كرتون', factor: 6, lastPrice: b(6300) }, { name: 'حبة', factor: 1, lastPrice: b(1080) }] });
+    const c = await addCustomer(db, { name: 'عم خالد' });
+    await saveReceive(db, [{ itemId: oil.id, unitName: 'كرتون', qty: 2, unitPrice: b(6300) }], '2026-11-01');
+    // Sold everything; the edit must still be allowed (the old sale's stock comes back first).
+    const s1 = await saveSale(db, { customerId: c.id, payMode: 'credit', paid: 0, destination: null, lines: [{ itemId: oil.id, unitName: 'كرتون', qty: 2, unitPrice: b(6300) }] }, '2026-11-02');
+    const s2 = await replaceSale(db, s1.op.id, { customerId: c.id, payMode: 'partial', paid: b(5000), destination: null, lines: [{ itemId: oil.id, unitName: 'كرتون', qty: 1, unitPrice: b(6500) }] });
+    expect(s2.op.docNo).toBe(s1.op.docNo);
+    expect(s2.op.date).toBe('2026-11-02');
+    const ops = await db.operations.toArray();
+    expect(stockByItem(ops).get(oil.id)).toBe(6);
+    expect(balanceOf(ops, `customer:${c.id}`)).toBe(b(1500));
+    expect(companySummary(ops).balance).toBe(b(12600 - 5000));
+    expect(liveOps(ops).filter((o) => o.type === 'sale')).toHaveLength(1);
+    expect(ledger(ops, `customer:${c.id}`).rows).toHaveLength(2); // the new invoice and its payment only
+    await expect(replaceSale(db, s1.op.id, { customerId: c.id, payMode: 'credit', paid: 0, destination: null, lines: [] })).rejects.toBeInstanceOf(DomainError);
+  });
+
+  it('edits a receive and a collection, and deletes anything', async () => {
+    const db = freshDb();
+    const sugar = await addItem(db, { name: 'سكر', units: [{ name: 'جونية', factor: 1, lastPrice: b(7400) }] });
+    const c = await addCustomer(db, { name: 'محمد' });
+    const r = await saveReceive(db, [{ itemId: sugar.id, unitName: 'جونية', qty: 4, unitPrice: b(7400) }], '2026-11-01');
+    await replaceReceive(db, r.id, [{ itemId: sugar.id, unitName: 'جونية', qty: 5, unitPrice: b(7400) }]);
+    await saveSale(db, { customerId: c.id, payMode: 'credit', paid: 0, destination: null, lines: [{ itemId: sugar.id, unitName: 'جونية', qty: 2, unitPrice: b(7600) }] }, '2026-11-02');
+    const col = await saveCollection(db, { customerId: c.id, amount: b(7600), destination: null }, '2026-11-03');
+    await replaceCollection(db, col.id, { customerId: c.id, amount: b(15200), destination: null });
+    let ops = await db.operations.toArray();
+    expect(stockByItem(ops).get(sugar.id)).toBe(3);
+    expect(balanceOf(ops, `customer:${c.id}`)).toBe(0);
+    expect(companySummary(ops).balance).toBe(b(5 * 7400 - 15200));
+
+    // A company return the company already accepted can still be deleted; its decision goes too.
+    const rc = await saveCompanyReturn(db, { lines: [{ itemId: sugar.id, unitName: 'جونية', qty: 1, unitPrice: b(7400) }], reason: 'تالف' });
+    await saveCompanyReturnDecision(db, rc.id, 'accepted');
+    await saveVoid(db, rc.id, '');
+    ops = await db.operations.toArray();
+    expect(stockByItem(ops).get(sugar.id)).toBe(3);
+    expect(companySummary(ops).balance).toBe(b(5 * 7400 - 15200));
+
+    // Deleting the receive is allowed even though the stock goes below zero.
+    const live = liveOps(ops).find((o) => o.type === 'receive')!;
+    await saveVoid(db, live.id, 'خطأ');
+    ops = await db.operations.toArray();
+    expect(stockByItem(ops).get(sugar.id)).toBe(-2);
   });
 });

@@ -1,10 +1,7 @@
-import { balances, stockByItem, uniqueOps, voidedIds } from './balances';
-import { fmtMoney } from './money';
+import { stockByItem, uniqueOps, voidedIds } from './balances';
 import { checkStock, snapshotLines, type DraftLine, type OpContext, type Result } from './operations';
-import { linesTotal, postingsOf, stockMovesOf } from './postings';
-import { decompose } from './units';
+import { linesTotal } from './postings';
 import {
-  walletAccount,
   type CompanyReturnDecisionOp,
   type CompanyReturnOp,
   type CustomerReturnOp,
@@ -29,18 +26,13 @@ export interface CustomerReturnDraft {
 export function buildCustomerReturn(
   d: CustomerReturnDraft,
   items: Map<string, Item>,
-  ops: Operation[],
+  _ops: Operation[],
   ctx: OpContext,
 ): Result<CustomerReturnOp> {
   const r = snapshotLines(d.lines, items);
   if (!r.ok) return r;
   const errors: string[] = [];
   if (d.settle === 'balance' && !d.customerId) errors.push('اختر العميل لخصم المرتجع من رصيده، أو اختر «رد المبلغ نقدًا»');
-  const value = linesTotal(r.value);
-  if (d.settle === 'cash') {
-    const cash = balances(ops).get(walletAccount('cash')) ?? 0;
-    if (value > cash) errors.push(`النقد لديك ${fmtMoney(cash)} لا يكفي لرد ${fmtMoney(value)}`);
-  }
   if (errors.length) return { ok: false, errors };
   return {
     ok: true,
@@ -120,40 +112,40 @@ export function buildStockCount(
   return { ok: true, value: { ...ctx, type: 'stockCount', adjustments, syncState: 'local' } };
 }
 
-/* ---------------- Void (safe cancel) ---------------- */
+/* ---------------- Delete (void) ---------------- */
 
-const VOIDABLE = new Set<Operation['type']>(['receive', 'sale', 'opening', 'collection', 'transfer', 'companyPayment', 'customerReturn', 'companyReturn', 'stockCount']);
-
+/** Nabil may delete any operation (owner's decision, Dec 2026). Only a void itself, a notice
+ *  status and an operation already deleted cannot be deleted again. */
 export function canVoid(op: Operation, ops: Operation[]): string | null {
-  if (!VOIDABLE.has(op.type)) return 'هذه العملية لا تُلغى';
-  if (voidedIds(ops).has(op.id)) return 'العملية ملغاة مسبقًا';
-  if (op.type === 'companyReturn' && companyReturnStates(ops).find((r) => r.op.id === op.id)?.state !== 'pending')
-    return 'لا يمكن إلغاء مرتجع بعد تسجيل قرار الشركة';
+  if (op.type === 'void' || op.type === 'noticeStatus') return 'هذه العملية لا تُحذف';
+  if (voidedIds(ops).has(op.id)) return 'العملية محذوفة مسبقًا';
   return null;
 }
 
-/** Cancel a mistaken operation by appending its exact reversal. Blocks if stock or a wallet would go negative. */
-export function buildVoid(targetOpId: string, reason: string, ops: Operation[], items: Map<string, Item>, ctx: OpContext): Result<VoidOp> {
+/** Operations deleted together with `target`: a company return takes its company decision with it. */
+export function dependentsOf(target: Operation, ops: Operation[]): Operation[] {
+  if (target.type !== 'companyReturn') return [];
+  const voided = voidedIds(ops);
+  return uniqueOps(ops).filter((o) => o.type === 'companyReturnDecision' && o.targetOpId === target.id && !voided.has(o.id));
+}
+
+/** Delete an operation by appending its void. Never blocked by stock or balances: if stock goes
+ *  below zero the truck screen shows it, and Nabil corrects it himself. */
+export function buildVoid(targetOpId: string, reason: string, ops: Operation[], ctx: OpContext, replacedBy?: string): Result<VoidOp> {
   const target = uniqueOps(ops).find((o) => o.id === targetOpId);
   if (!target) return { ok: false, errors: ['العملية غير موجودة'] };
   const why = canVoid(target, ops);
   if (why) return { ok: false, errors: [why] };
-  const op: VoidOp = { ...ctx, type: 'void', targetOpId, reason: reason.trim() || 'إدخال خاطئ', target: target as VoidableOp, syncState: 'local' };
-
-  const errors: string[] = [];
-  const after = [...ops, op];
-  const stock = stockByItem(after);
-  for (const m of stockMovesOf(op)) {
-    const q = stock.get(m.itemId) ?? 0;
-    if (q < 0) {
-      const item = items.get(m.itemId);
-      errors.push(`لا يمكن الإلغاء: سيصبح مخزون «${item?.name ?? m.itemId}» بالسالب (${item ? decompose(item, q).label : q})`);
-    }
-  }
-  const bal = balances(after);
-  for (const p of postingsOf(op)) {
-    if (p.account.startsWith('wallet:') && (bal.get(p.account) ?? 0) < 0)
-      errors.push(`لا يمكن الإلغاء: سيصبح رصيد المحفظة بالسالب (${fmtMoney(bal.get(p.account) ?? 0)})`);
-  }
-  return errors.length ? { ok: false, errors: [...new Set(errors)] } : { ok: true, value: op };
+  return {
+    ok: true,
+    value: {
+      ...ctx,
+      type: 'void',
+      targetOpId,
+      reason: reason.trim() || (replacedBy ? 'تعديل' : 'حذف'),
+      target: target as VoidableOp,
+      ...(replacedBy ? { replacedBy } : {}),
+      syncState: 'local',
+    },
+  };
 }

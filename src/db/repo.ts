@@ -1,8 +1,7 @@
 import type { AppDB, Attachment } from './db';
-import { buildNoticeStatus } from '../domain/notices';
-import { buildCompanyReturn, buildCompanyReturnDecision, buildCustomerReturn, buildStockCount, buildVoid, type CustomerReturnDraft } from '../domain/stockOps';
-import { balances, stockByItem } from '../domain/balances';
-import { buildCollection, buildCompanyPayment, buildTransfer, type CollectionDraft } from '../domain/moneyOps';
+import { buildCompanyReturn, buildCompanyReturnDecision, buildCustomerReturn, buildStockCount, buildVoid, dependentsOf, type CustomerReturnDraft } from '../domain/stockOps';
+import { stockByItem } from '../domain/balances';
+import { buildCollection, type CollectionDraft } from '../domain/moneyOps';
 import {
   buildOpening,
   buildReceive,
@@ -15,18 +14,14 @@ import {
 import { normaliseUnits } from '../domain/units';
 import type {
   CollectionOp,
-  CompanyBank,
-  CompanyPaymentOp,
   Customer,
   Item,
-  NoticeStatus,
+  Operation,
   OpLine,
   ReceiveOp,
   SaleOp,
-  TransferOp,
   Unit,
-  WalletKey,
-  GoodsRef,
+  VoidOp,
 } from '../domain/types';
 import { newId, todayISO } from '../lib/dates';
 
@@ -111,43 +106,96 @@ export async function saveReceive(db: AppDB, lines: DraftLine[], date: string): 
   });
 }
 
-export async function saveSale(
+/** Builds and stores a sale (new, or the corrected version of an existing invoice). */
+async function storeSale(
   db: AppDB,
+  device: Device,
   draft: SaleDraft,
-  date: string,
+  ops: Operation[],
+  meta: { id: string; date: string; docNo: string; createdAt: string },
 ): Promise<{ op: SaleOp; tempCustomer?: Customer }> {
+  const items = await itemsMap(db);
+  const stock = stockByItem(ops);
+  const tempId = newId();
+  const result = buildSale(draft, items, stock, {
+    ...meta,
+    deviceId: device.id,
+    makeTempCustomer: () => ({ id: tempId, name: '', temp: true, createdAt: meta.createdAt, updatedAt: meta.createdAt }),
+  });
+  const value = unwrap(result);
+  if (value.tempCustomer) {
+    // The temp code is reserved lazily, only if the sale really needs a temporary debt.
+    const tempSeq = await nextCounter(db, 'temp');
+    value.tempCustomer.name = `دين مؤقت D-${device.code}${String(tempSeq).padStart(3, '0')}`;
+    await db.customers.add(value.tempCustomer);
+  }
+  await db.operations.add(value.op);
+  await rememberPrices(db, value.op.lines, meta.createdAt);
+  return value;
+}
+
+export async function saveSale(db: AppDB, draft: SaleDraft, date: string): Promise<{ op: SaleOp; tempCustomer?: Customer }> {
   const device = await getDevice(db);
   return db.transaction('rw', [db.operations, db.items, db.customers, db.meta], async () => {
-    const now = stamp();
-    const items = await itemsMap(db);
-    const stock = stockByItem(await db.operations.toArray());
     const seq = await nextCounter(db, 'invoice');
-    // The temp code is reserved lazily, only if the sale really needs a temporary debt.
-    let tempSeq = 0;
-    const tempId = newId();
-    const result = buildSale(draft, items, stock, {
-      id: newId(),
-      date,
-      createdAt: now,
-      deviceId: device.id,
-      docNo: `${device.code}-${seq}`,
-      makeTempCustomer: () => ({
-        id: tempId,
-        name: '',
-        temp: true,
-        createdAt: now,
-        updatedAt: now,
-      }),
-    });
-    const value = unwrap(result);
-    if (value.tempCustomer) {
-      tempSeq = await nextCounter(db, 'temp');
-      value.tempCustomer.name = `دين مؤقت D-${device.code}${String(tempSeq).padStart(3, '0')}`;
-      await db.customers.add(value.tempCustomer);
-    }
-    await db.operations.add(value.op);
-    await rememberPrices(db, value.op.lines, now);
-    return value;
+    return storeSale(db, device, draft, await db.operations.toArray(), { id: newId(), date, docNo: `${device.code}-${seq}`, createdAt: stamp() });
+  });
+}
+
+/* ---------- Edit = delete the old operation + save the corrected one (same date and number) ---------- */
+
+async function voidForEdit(db: AppDB, device: Device, oldId: string, newOpId: string): Promise<{ old: Operation; ops: Operation[] }> {
+  const ops = await db.operations.toArray();
+  const v = unwrap(buildVoid(oldId, 'تعديل', ops, { id: newId(), date: todayISO(), createdAt: stamp(), deviceId: device.id }, newOpId));
+  await db.operations.add(v);
+  return { old: v.target, ops: [...ops, v] };
+}
+
+export async function replaceSale(db: AppDB, oldId: string, draft: SaleDraft) {
+  const device = await getDevice(db);
+  return db.transaction('rw', [db.operations, db.items, db.customers, db.meta], async () => {
+    const id = newId();
+    const { old, ops } = await voidForEdit(db, device, oldId, id);
+    if (old.type !== 'sale') throw new DomainError(['هذه ليست فاتورة بيع']);
+    return storeSale(db, device, draft, ops, { id, date: old.date, docNo: old.docNo, createdAt: stamp() });
+  });
+}
+
+export async function replaceReceive(db: AppDB, oldId: string, lines: DraftLine[], date?: string) {
+  const device = await getDevice(db);
+  return db.transaction('rw', [db.operations, db.items, db.meta], async () => {
+    const id = newId();
+    const { old } = await voidForEdit(db, device, oldId, id);
+    if (old.type !== 'receive') throw new DomainError(['هذا ليس استلام بضاعة']);
+    const now = stamp();
+    const op = unwrap(buildReceive(lines, await itemsMap(db), { id, date: date ?? old.date, createdAt: now, deviceId: device.id, docNo: old.docNo }));
+    await db.operations.add(op);
+    await rememberPrices(db, op.lines, now);
+    return op;
+  });
+}
+
+export async function replaceCollection(db: AppDB, oldId: string, draft: CollectionDraft) {
+  const device = await getDevice(db);
+  return db.transaction('rw', [db.operations], async () => {
+    const id = newId();
+    const { old } = await voidForEdit(db, device, oldId, id);
+    if (old.type !== 'collection') throw new DomainError(['هذا ليس تحصيلًا']);
+    const op = unwrap(buildCollection(draft, { id, date: old.date, createdAt: stamp(), deviceId: device.id }));
+    await db.operations.add(op);
+    return op;
+  });
+}
+
+export async function replaceOpening(db: AppDB, oldId: string, draft: OpeningDraft) {
+  const device = await getDevice(db);
+  return db.transaction('rw', [db.operations], async () => {
+    const id = newId();
+    const { old } = await voidForEdit(db, device, oldId, id);
+    if (old.type !== 'opening') throw new DomainError(['هذه ليست أرصدة افتتاحية']);
+    const op = unwrap(buildOpening(draft, { id, date: old.date, createdAt: stamp(), deviceId: device.id }));
+    await db.operations.add(op);
+    return op;
   });
 }
 
@@ -173,7 +221,7 @@ export async function addItem(db: AppDB, input: NewItemInput): Promise<Item> {
   } catch (e) {
     throw new DomainError([(e as Error).message]);
   }
-  const dup = await db.items.filter((i) => i.name.trim() === name).first();
+  const dup = await db.items.filter((i) => i.name.trim() === name && !i.deleted).first();
   if (dup) throw new DomainError([`الصنف «${name}» موجود مسبقًا`]);
   const now = stamp();
   const item: Item = { id: newId(), name, units, minStock: input.minStock ?? 0, createdAt: now, updatedAt: now };
@@ -196,6 +244,36 @@ export async function renameCustomer(db: AppDB, id: string, name: string) {
   await db.customers.update(id, { name: n, temp: false, updatedAt: stamp() });
 }
 
+/* ---------- Customers and items: edit and delete (master data, last write wins in sync) ---------- */
+
+export async function updateCustomer(db: AppDB, id: string, input: { name: string; phone?: string; area?: string }) {
+  const name = input.name.trim();
+  if (!name) throw new DomainError(['اكتب اسم العميل']);
+  await db.customers.update(id, { name, phone: input.phone?.trim() || undefined, area: input.area?.trim() || undefined, temp: false, updatedAt: stamp() });
+}
+
+/** Hides the customer everywhere. Their past operations stay (delete those separately if wanted). */
+export async function deleteCustomer(db: AppDB, id: string, deleted = true) {
+  await db.customers.update(id, { deleted, updatedAt: stamp() });
+}
+
+/** Name, alert level and suggested prices. Unit sizes stay fixed: stock is stored in the smallest unit. */
+export async function updateItem(db: AppDB, id: string, input: { name: string; minStock: number; prices: Record<string, number> }) {
+  const name = input.name.trim();
+  if (!name) throw new DomainError(['اكتب اسم الصنف']);
+  const item = await db.items.get(id);
+  if (!item) throw new DomainError(['الصنف غير موجود']);
+  const dup = await db.items.filter((i) => i.id !== id && i.name.trim() === name && !i.deleted).first();
+  if (dup) throw new DomainError([`الصنف «${name}» موجود مسبقًا`]);
+  const units = item.units.map((u) => ({ ...u, lastPrice: input.prices[u.name] ?? u.lastPrice }));
+  if (units.some((u) => !Number.isInteger(u.lastPrice) || u.lastPrice < 0)) throw new DomainError(['سعر غير صحيح']);
+  await db.items.put({ ...item, name, minStock: Math.max(0, Math.round(input.minStock)), units, updatedAt: stamp() });
+}
+
+export async function deleteItem(db: AppDB, id: string, deleted = true) {
+  await db.items.update(id, { deleted, updatedAt: stamp() });
+}
+
 export async function resetAll(db: AppDB) {
   await db.transaction('rw', [db.operations, db.items, db.customers, db.meta, db.attachments], async () => {
     await Promise.all([db.operations.clear(), db.items.clear(), db.customers.clear(), db.attachments.clear()]);
@@ -212,40 +290,6 @@ export async function saveCollection(db: AppDB, draft: CollectionDraft, date: st
   const op = unwrap(buildCollection(draft, { id: newId(), date, createdAt: stamp(), deviceId: device.id }));
   await db.operations.add(op);
   return op;
-}
-
-export async function saveTransfer(db: AppDB, d: { from: WalletKey; to: WalletKey; amount: number }, date: string): Promise<TransferOp> {
-  const device = await getDevice(db);
-  return db.transaction('rw', db.operations, async () => {
-    const op = unwrap(buildTransfer(d, balances(await db.operations.toArray()), { id: newId(), date, createdAt: stamp(), deviceId: device.id }));
-    await db.operations.add(op);
-    return op;
-  });
-}
-
-export async function saveCompanyPayment(
-  db: AppDB,
-  d: { source: WalletKey; bank: CompanyBank; amount: number; ref?: string; goods?: GoodsRef },
-  date: string,
-): Promise<CompanyPaymentOp> {
-  const device = await getDevice(db);
-  return db.transaction('rw', db.operations, async () => {
-    const op = unwrap(buildCompanyPayment(d, balances(await db.operations.toArray()), { id: newId(), date, createdAt: stamp(), deviceId: device.id }));
-    await db.operations.add(op);
-    return op;
-  });
-}
-
-/* ---------- Phase 3: notices ---------- */
-
-export async function saveNoticeStatus(db: AppDB, targetOpId: string, status: NoticeStatus) {
-  const device = await getDevice(db);
-  return db.transaction('rw', db.operations, async () => {
-    const ops = await db.operations.toArray();
-    const op = unwrap(buildNoticeStatus(targetOpId, status, ops, { id: newId(), date: todayISO(), createdAt: stamp(), deviceId: device.id }));
-    await db.operations.add(op);
-    return op;
-  });
 }
 
 export async function addAttachment(db: AppDB, opId: string, blob: Blob) {
@@ -303,11 +347,23 @@ export async function saveStockCount(db: AppDB, counts: { itemId: string; actual
   });
 }
 
+/** Delete an operation (a void is appended; nothing is ever erased, so sync stays safe).
+ *  A company return takes its company decision with it. */
 export async function saveVoid(db: AppDB, targetOpId: string, reason: string) {
-  const { ctx } = await ctxFor(db);
-  return db.transaction('rw', [db.operations, db.items], async () => {
-    const op = unwrap(buildVoid(targetOpId, reason, await db.operations.toArray(), await itemsMap(db), ctx));
-    await db.operations.add(op);
-    return op;
+  const device = await getDevice(db);
+  return db.transaction('rw', [db.operations], async () => {
+    const ops = await db.operations.toArray();
+    const target = ops.find((o) => o.id === targetOpId);
+    const ctx = () => ({ id: newId(), date: todayISO(), createdAt: stamp(), deviceId: device.id });
+    const out: VoidOp[] = [];
+    for (const d of target ? dependentsOf(target, ops) : []) {
+      const v = unwrap(buildVoid(d.id, reason, ops, ctx()));
+      ops.push(v);
+      out.push(v);
+    }
+    const v = unwrap(buildVoid(targetOpId, reason, ops, ctx()));
+    out.push(v);
+    await db.operations.bulkAdd(out);
+    return v;
   });
 }

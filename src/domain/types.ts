@@ -32,6 +32,8 @@ export interface Item {
   units: Unit[];
   /** Alert threshold in base units (0 = no alert). */
   minStock: number;
+  /** Deleted by Nabil: hidden from lists; kept so old operations still show its name. */
+  deleted?: boolean;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }
@@ -43,6 +45,8 @@ export interface Customer {
   area?: string;
   /** Anonymous credit sale; renamable later, id never changes. */
   temp?: boolean;
+  /** Deleted by Nabil: hidden from lists; kept so old operations still show the name. */
+  deleted?: boolean;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }
@@ -191,11 +195,14 @@ export interface StockCountOp extends OpBase {
   adjustments: StockAdjustment[];
 }
 
-/** Cancels a mistaken operation by reversing it. The original stays in history. */
+/** Deletes an operation (append-only): the operation and this void both drop out of every
+ *  balance, stock figure and statement, as if neither had happened. */
 export interface VoidOp extends OpBase {
   type: 'void';
   targetOpId: string;
   reason: string;
+  /** Set when the deletion is part of an edit: the id of the corrected operation. */
+  replacedBy?: string;
   /** Copy of the cancelled operation, so the reversal is self-contained. */
   target: VoidableOp;
 }
@@ -209,12 +216,12 @@ export type VoidableOp =
   | CompanyPaymentOp
   | CustomerReturnOp
   | CompanyReturnOp
+  | CompanyReturnDecisionOp
   | StockCountOp;
 
 export type Operation =
   | VoidableOp
   | NoticeStatusOp
-  | CompanyReturnDecisionOp
   | VoidOp;
 export type OperationType = Operation['type'];
 

@@ -34,9 +34,9 @@ export interface GoodsState {
 export function useGoodsAmount(items: Item[], ops: Operation[], who: { customerId: string } | 'company' | null) {
   const [mode, setModeState] = useState<AmountMode>(lastAmountMode);
   const [g, setG] = useState<GoodsState>({ itemId: '', unitName: '', qty: '1', price: '' });
-  const setMode = (m: AmountMode) => {
+  const setMode = (m: AmountMode, remember = true) => {
     setModeState(m);
-    rememberMode(m);
+    if (remember) rememberMode(m);
   };
 
   // Items this customer bought (or Nabil received) first, most recent first.

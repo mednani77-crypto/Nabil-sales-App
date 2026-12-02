@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useData } from '../hooks/useData';
 import { fmtMoney } from '../domain/money';
 import { linesTotal } from '../domain/postings';
-import { voidedIds } from '../domain/balances';
+import { liveOps, voidedIds } from '../domain/balances';
 import type { PayMode, SaleOp } from '../domain/types';
 import { fmtDate, fmtDay, fmtTime } from '../lib/dates';
-import { destinationLabel, PAY_MODE_LABEL } from '../lib/labels';
+import { PAY_MODE_LABEL } from '../lib/labels';
+import { OpActions } from '../ui/OpActions';
 import { Icon } from '../ui/Icon';
 import { SearchField, Sheet, TopBar, useToast } from '../ui/kit';
 import { InvoicePages } from '../ui/InvoicePages';
@@ -15,7 +16,7 @@ import { openWhatsApp, pagesToPdf, saveOrShare, shareText, waNumber } from '../l
 import { LANGS, type Lang } from '../lib/statement';
 
 export function invoiceStatus(s: SaleOp, voided?: Set<string>): { label: string; tone: string } {
-  if (voided?.has(s.id)) return { label: 'ملغاة', tone: 'grey' };
+  if (voided?.has(s.id)) return { label: 'محذوفة', tone: 'grey' };
   const rem = linesTotal(s.lines) - s.paid;
   if (rem <= 0) return { label: 'مدفوعة', tone: 'teal' };
   if (s.paid > 0) return { label: 'جزئي', tone: 'amber' };
@@ -27,12 +28,13 @@ export function InvoicesScreen() {
   const [q, setQ] = useState('');
   const [f, setF] = useState<'all' | PayMode>('all');
   const name = (s: SaleOp) => (s.customerId ? data.customersById.get(s.customerId)?.name ?? '' : 'نقدي – بدون عميل');
-  const list = data.ops
+  // Deleted invoices disappear from the list.
+  const list = liveOps(data.ops)
     .filter((o): o is SaleOp => o.type === 'sale')
     .filter((s) => (f === 'all' || s.payMode === f) && (!q.trim() || s.docNo.includes(q.trim()) || name(s).includes(q.trim())))
     .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
   const voided = voidedIds(data.ops);
-  const sum = list.filter((s) => !voided.has(s.id)).reduce((t, s) => t + linesTotal(s.lines), 0);
+  const sum = list.reduce((t, s) => t + linesTotal(s.lines), 0);
 
   return (
     <div className="anim">
@@ -79,6 +81,9 @@ export function InvoiceDetailScreen() {
   const [sharing, setSharing] = useState(false);
   const s = data.ops.find((o): o is SaleOp => o.type === 'sale' && o.id === id);
   if (!s) return data.loading ? null : <div className="page"><TopBar title="فاتورة" /><p className="sub">الفاتورة غير موجودة</p></div>;
+  // An edited invoice: show the corrected version.
+  const edit = data.ops.find((o) => o.type === 'void' && o.targetOpId === s.id && o.replacedBy);
+  if (edit && edit.type === 'void' && data.ops.some((o) => o.id === edit.replacedBy)) return <Navigate to={`/invoices/${edit.replacedBy}`} replace />;
 
   const total = linesTotal(s.lines);
   const voided = voidedIds(data.ops);
@@ -120,7 +125,6 @@ export function InvoiceDetailScreen() {
             <Row label="الإجمالي" value={fmtMoney(total)} big />
             <Row label={`المدفوع (${PAY_MODE_LABEL[s.payMode]})`} value={fmtMoney(s.paid)} color="var(--teal-ink)" />
             <Row label="المتبقي" value={fmtMoney(total - s.paid)} color="var(--red)" />
-            {s.paid > 0 && <div className="sub">وصل المدفوع إلى: {destinationLabel(s.destination)}</div>}
           </div>
           <div className="sub" style={{ fontSize: 12 }}>الأسعار محفوظة كما كانت وقت البيع، ولا تتغير بتغيّر الأسعار لاحقًا.</div>
         </div>
@@ -135,19 +139,23 @@ export function InvoiceDetailScreen() {
           </button>
         </div>
         <ShareSheet open={sharing} onClose={() => setSharing(false)} s={s} customer={cust?.name} phone={cust?.phone} voided={voided.has(s.id)} />
-        {!done && (
-          <div className="grid2" style={{ gap: 8 }}>
+        {!done && !voided.has(s.id) && (
+          <>
             <Link className="btn btn-g" to={`/returns?customer=${s.customerId ?? ''}&invoice=${s.id}`}><Icon name="ret" small />مرتجع منها</Link>
-            <Link className="btn btn-g" to={`/op/${s.id}`} style={{ color: voided.has(s.id) ? undefined : 'var(--red)' }}>{voided.has(s.id) ? 'الفاتورة ملغاة' : 'إلغاء الفاتورة'}</Link>
-          </div>
+            <OpActions op={s} data={data} after="/invoices" />
+          </>
         )}
+        {voided.has(s.id) && <div className="note red">هذه الفاتورة محذوفة — لا تُحتسب في أي رصيد.</div>}
         {done && (
           <>
             <button className="btn btn-p" style={{ minHeight: 56 }} onClick={() => nav('/sale', { replace: true })}>
               <Icon name="plus" />
               فاتورة جديدة
             </button>
-            <Link className="btn btn-g" to="/">العودة للرئيسية</Link>
+            <div className="grid2" style={{ gap: 8 }}>
+              <Link className="btn btn-g" to={`/sale?edit=${s.id}`}><Icon name="edit" small />تعديل الفاتورة</Link>
+              <Link className="btn btn-g" to="/">العودة للرئيسية</Link>
+            </div>
           </>
         )}
       </div>

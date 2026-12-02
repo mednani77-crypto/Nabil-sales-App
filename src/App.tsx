@@ -6,20 +6,16 @@ import { HomeScreen } from './screens/Home';
 import { ItemScreen, TruckScreen } from './screens/Truck';
 import { ReceiveScreen, SaleScreen } from './screens/LineForms';
 import { InvoiceDetailScreen, InvoicesScreen } from './screens/Invoices';
-import { CompanyScreen, CustomerScreen, CustomersScreen, MoneyScreen } from './screens/People';
-import { CollectScreen, PayScreen, TransferScreen } from './screens/MoneyForms';
+import { CompanyScreen, CustomerScreen, CustomersScreen } from './screens/People';
+import { CollectScreen } from './screens/MoneyForms';
 import { SettingsScreen } from './screens/Settings';
-import { NoticesScreen } from './screens/Notices';
 import { CountScreen, OpeningScreen, OperationScreen, ReturnsScreen } from './screens/Stock';
-import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from './db/db';
-import { noticeCounts } from './domain/notices';
 import { useEffect } from 'react';
 import { ReportsScreen } from './screens/Reports';
 import { LockGate } from './ui/Lock';
 import { startSyncLoop } from './sync/service';
 
-const FORM_ROUTES = ['/sale', '/receive', '/collect', '/transfer', '/pay', '/returns', '/count', '/opening', '/reports'];
+const FORM_ROUTES = ['/sale', '/receive', '/collect', '/returns', '/count', '/opening', '/reports'];
 
 function Shell() {
   const { pathname, search } = useLocation();
@@ -30,7 +26,6 @@ function Shell() {
     return true;
   });
   const showNav = !FORM_ROUTES.includes(pathname) && !search.includes('done=1');
-  const unsent = useLiveQuery(async () => noticeCounts(await db.operations.toArray()).recorded, []) ?? 0;
   return (
     <div className="app">
       <main className="main">
@@ -44,12 +39,9 @@ function Shell() {
           <Route path="/invoices/:id" element={<InvoiceDetailScreen />} />
           <Route path="/customers" element={<CustomersScreen />} />
           <Route path="/customers/:id" element={<CustomerScreen />} />
-          <Route path="/money" element={<MoneyScreen />} />
           <Route path="/company" element={<CompanyScreen />} />
+          <Route path="/money" element={<CompanyScreen />} />
           <Route path="/collect" element={<CollectScreen />} />
-          <Route path="/transfer" element={<TransferScreen />} />
-          <Route path="/pay" element={<PayScreen />} />
-          <Route path="/notices" element={<NoticesScreen />} />
           <Route path="/returns" element={<ReturnsScreen />} />
           <Route path="/count" element={<CountScreen />} />
           <Route path="/opening" element={<OpeningScreen />} />
@@ -79,12 +71,9 @@ function Shell() {
             <Icon name="users" />
             العملاء
           </NavLink>
-          <NavLink to="/money" style={{ position: 'relative' }}>
+          <NavLink to="/company">
             <Icon name="wallet" />
-            المال
-            {unsent > 0 && (
-              <span className="num" aria-label={`${unsent} إشعار لم يُرسل`} style={{ position: 'absolute', top: 2, left: '50%', marginLeft: -24, minWidth: 18, height: 18, borderRadius: 9, background: '#c0362c', color: '#fff', fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px' }}>{unsent}</span>
-            )}
+            الشركة
           </NavLink>
         </nav>
       )}

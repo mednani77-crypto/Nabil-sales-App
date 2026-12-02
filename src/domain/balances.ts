@@ -36,12 +36,15 @@ export function voidedIds(ops: Operation[]): Set<string> {
   return s;
 }
 
-export function allPostings(ops: Operation[]): Posting[] {
-  const status = noticeStatuses(ops);
+/** Operations that still count: a deleted operation and the "void" that deleted it both drop out,
+ *  as if neither had happened (their effects cancel exactly, so totals are unchanged either way). */
+export function liveOps(ops: Operation[]): Operation[] {
   const voided = voidedIds(ops);
-  return sortOps(uniqueOps(ops))
-    .flatMap(postingsOf)
-    .map((p) => (p.unconfirmed && (status.get(p.opId) === 'confirmed' || voided.has(p.opId)) ? { ...p, unconfirmed: false } : p));
+  return uniqueOps(ops).filter((o) => o.type !== 'void' && !voided.has(o.id));
+}
+
+export function allPostings(ops: Operation[]): Posting[] {
+  return sortOps(liveOps(ops)).flatMap(postingsOf);
 }
 
 export function balances(ops: Operation[]): Map<AccountKey, Santim> {
@@ -55,7 +58,7 @@ export function balanceOf(ops: Operation[], account: AccountKey): Santim {
 }
 
 export interface CompanySummary {
-  /** Positive = Nabil owes the company. Includes unconfirmed payments. */
+  /** Positive = Nabil owes the company. (`unconfirmed` is legacy and always 0 now.) */
   balance: Santim;
   unconfirmed: Santim;
 }
@@ -73,14 +76,14 @@ export function companySummary(ops: Operation[]): CompanySummary {
 
 export function stockByItem(ops: Operation[]): Map<string, number> {
   const m = new Map<string, number>();
-  for (const mv of sortOps(uniqueOps(ops)).flatMap(stockMovesOf)) {
+  for (const mv of sortOps(liveOps(ops)).flatMap(stockMovesOf)) {
     m.set(mv.itemId, (m.get(mv.itemId) ?? 0) + mv.qty);
   }
   return m;
 }
 
 export function movesOfItem(ops: Operation[], itemId: string): StockMove[] {
-  return sortOps(uniqueOps(ops))
+  return sortOps(liveOps(ops))
     .flatMap(stockMovesOf)
     .filter((m) => m.itemId === itemId);
 }
@@ -116,7 +119,7 @@ export function ledger(
 }
 
 export function salesOn(ops: Operation[], date: ISODate): { total: Santim; paid: Santim; count: number } {
-  const sales = uniqueOps(ops).filter((o): o is SaleOp => o.type === 'sale' && o.date === date);
+  const sales = liveOps(ops).filter((o): o is SaleOp => o.type === 'sale' && o.date === date);
   return {
     total: sales.reduce((t, s) => t + linesTotal(s.lines), 0),
     paid: sales.reduce((t, s) => t + s.paid, 0),
