@@ -155,3 +155,14 @@ input[type='number'] { -moz-appearance: textfield; }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 .pill.grey { background: #eef1f5; color: var(--ink2); }
+
+/* Voice assistant */
+.mic { width: 96px; height: 96px; border-radius: 50%; border: 0; background: var(--amber); color: var(--ink); display: flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 6px 18px rgba(244, 161, 0, 0.35); position: relative; }
+.mic:disabled { opacity: 0.55; }
+.mic.on { background: var(--red); color: #fff; box-shadow: none; }
+.mic.on::after { content: ''; position: absolute; inset: -8px; border-radius: 50%; border: 3px solid var(--red); animation: ring 1.2s ease-out infinite; }
+@keyframes ring { from { transform: scale(0.9); opacity: 0.9; } to { transform: scale(1.25); opacity: 0; } }
+.spin { width: 20px; height: 20px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--amber); animation: rot 0.8s linear infinite; flex: none; }
+@keyframes rot { to { transform: rotate(360deg); } }
+.askbar { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 20px; background: #fff; border: 1px solid var(--line); text-decoration: none; color: var(--ink); min-height: 64px; }
+.askbar .b { width: 44px; height: 44px; border-radius: 50%; background: var(--amber); display: flex; align-items: center; justify-content: center; flex: none; }

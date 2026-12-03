@@ -47,3 +47,4 @@ prototype (markup + a `renderVals()` script holding realistic demo data and ever
 ## Workflow
 - One phase (or one coherent slice) per branch and PR. Update the phase table in `docs/SPEC.md`.
 - Never commit secrets. Supabase keys go in `.env.local` (git-ignored) and the host's env settings.
+  The Claude key for the voice assistant lives only in Supabase Edge Function secrets (`ANTHROPIC_API_KEY`).

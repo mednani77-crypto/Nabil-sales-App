@@ -20,8 +20,9 @@ import { useEffect } from 'react';
 import { ReportsScreen } from './screens/Reports';
 import { LockGate } from './ui/Lock';
 import { startSyncLoop } from './sync/service';
+import { AssistantScreen } from './screens/Assistant';
 
-const FORM_ROUTES = ['/sale', '/receive', '/collect', '/transfer', '/pay', '/returns', '/count', '/opening', '/reports'];
+const FORM_ROUTES = ['/sale', '/receive', '/collect', '/transfer', '/pay', '/returns', '/count', '/opening', '/reports', '/assistant'];
 
 function Shell() {
   const { pathname, search } = useLocation();
@@ -59,6 +60,7 @@ function Shell() {
           <Route path="/op/:id" element={<OperationScreen />} />
           <Route path="/reports" element={<ReportsScreen />} />
           <Route path="/settings" element={<SettingsScreen />} />
+          <Route path="/assistant" element={<AssistantScreen />} />
           <Route path="*" element={<HomeScreen />} />
         </Routes>
       </main>

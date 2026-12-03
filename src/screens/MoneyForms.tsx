@@ -13,7 +13,8 @@ import { GoodsFields, ModeSwitch, useGoodsAmount } from '../ui/GoodsAmount';
 import { Icon } from '../ui/Icon';
 import { TopBar, useToast } from '../ui/kit';
 import { CustomerPicker } from '../ui/pickers';
-import { DateRow, fmtBalance } from './LineForms';
+import { DateRow, fmtBalance, FromAssistant } from './LineForms';
+import { getDraft, markDraftSaved } from '../lib/assistant';
 import { DuplicateWarning, fromDestination, MethodPicker, toDestination, usePhoto, type Method } from './MoneyTracking';
 import { useMoneyTracking } from '../hooks/useMoneyTracking';
 import { PhotoPicker } from '../ui/PhotoPicker';
@@ -40,6 +41,8 @@ export function CollectScreen() {
   const [params] = useSearchParams();
   const editId = params.get('edit');
   const editing = editId ? data.ops.find((o): o is CollectionOp => o.id === editId && o.type === 'collection') : undefined;
+  const draftId = params.get('draft');
+  const [draft] = useState(() => (editId ? undefined : getDraft(draftId, 'collection')));
   const [customerId, setCustomerId] = useState<string | null>(params.get('customer'));
   const [amount, setAmount] = useState('');
   const [invoiceOpId, setInvoiceOpId] = useState<string>('');
@@ -83,6 +86,23 @@ export function CollectScreen() {
     }
   }, [editing, gs]);
 
+  // Opened from the voice assistant: fill once with what it understood.
+  const drafted = useRef(false);
+  useEffect(() => {
+    if (!draft || drafted.current) return;
+    drafted.current = true;
+    setCustomerId(draft.customerId);
+    setDate(draft.date);
+    if (draft.method) setMethod(draft.method);
+    if (draft.goods) {
+      gs.setMode('goods', false);
+      gs.setG({ itemId: draft.goods.itemId, unitName: draft.goods.unitName, qty: String(draft.goods.qty), price: toBirrInput(draft.goods.unitPrice) });
+    } else {
+      gs.setMode('money', false);
+      if (draft.amount) setAmount(toBirrInput(draft.amount));
+    }
+  }, [draft, gs]);
+
   // When editing, show the balance as it would be without the old collection.
   const opsForBalance = editing ? data.ops.filter((o) => o.id !== editing.id) : data.ops;
   const act = customer ? customerActivity(opsForBalance, customer.id, today) : null;
@@ -99,7 +119,7 @@ export function CollectScreen() {
     if (dups.length && !force) return toast('راجع تنبيه الحوالة المشابهة أولًا', true);
     setBusy(true);
     try {
-      const draft = {
+      const cd = {
         customerId,
         amount: amt,
         destination: track ? toDestination(method, bank) : null,
@@ -108,7 +128,8 @@ export function CollectScreen() {
         goods: byGoods ? gs.goods : undefined,
         track,
       };
-      const op = editing ? await replaceCollection(db, editing.id, draft, date) : await saveCollection(db, draft, date);
+      const op = editing ? await replaceCollection(db, editing.id, cd, date) : await saveCollection(db, cd, date);
+      if (draft) markDraftSaved(draftId);
       if (track && photo.blob && method !== 'cash') await addAttachment(db, op.id, photo.blob);
       if (editing) toast('عُدّل التحصيل');
       else if (!track) toast(`تم التحصيل · انخفض دينك للشركة ${fmtMoney(amt)} بر`);
@@ -129,6 +150,7 @@ export function CollectScreen() {
     <div className="anim">
       <TopBar title={editing ? 'تعديل التحصيل' : 'تسجيل تحصيل من عميل'} />
       <div className="page" style={{ paddingTop: 4 }}>
+        {draft && <FromAssistant missingCustomer={!customerId ? draft.customerName : undefined} />}
         <button className="card" onClick={() => setPicker(true)} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', textAlign: 'right', cursor: 'pointer', minHeight: 64 }}>
           <span className="avatar"><Icon name="user" /></span>
           <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
