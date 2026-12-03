@@ -75,6 +75,22 @@ export async function pendingCount(db: AppDB): Promise<number> {
   return ops + files;
 }
 
+/** Ties this local database to one cloud account, so signing in with another email on the same
+ *  profile can never mix two accounts' data. An empty profile may switch to the new account
+ *  (its sync markers are reset); one holding data refuses — open another profile for that email. */
+export async function bindAccount(db: AppDB, user: { id: string; email?: string }): Promise<{ ok: true } | { ok: false; boundEmail?: string }> {
+  const bound = await getMeta<{ id: string; email?: string } | null>(db, 'sync:user', null);
+  if (bound?.id === user.id) return { ok: true };
+  if (bound) {
+    const hasData = (await db.operations.count()) + (await db.items.count()) + (await db.customers.count()) > 0;
+    if (hasData) return { ok: false, boundEmail: bound.email };
+    const keys = (await db.meta.toCollection().primaryKeys()).filter((k) => String(k).startsWith('sync:'));
+    await db.meta.bulkDelete(keys);
+  }
+  await setMeta(db, 'sync:user', { id: user.id, email: user.email });
+  return { ok: true };
+}
+
 /** "Start over": delete the account's data on the server, then on this device.
  *  Other devices clear theirs on their next sync (see step 0a). */
 export async function resetEverywhere(db: AppDB, t: Transport): Promise<void> {

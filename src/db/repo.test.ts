@@ -74,6 +74,10 @@ describe('repository', () => {
     const s2 = await replaceSale(db, s1.op.id, { customerId: c.id, payMode: 'partial', paid: b(5000), destination: null, lines: [{ itemId: oil.id, unitName: 'كرتون', qty: 1, unitPrice: b(6500) }] });
     expect(s2.op.docNo).toBe(s1.op.docNo);
     expect(s2.op.date).toBe('2026-11-02');
+    // The date itself can be corrected too.
+    const s3 = await replaceSale(db, s2.op.id, { customerId: c.id, payMode: 'partial', paid: b(5000), destination: null, lines: [{ itemId: oil.id, unitName: 'كرتون', qty: 1, unitPrice: b(6500) }] }, '2026-10-30');
+    expect(s3.op.date).toBe('2026-10-30');
+    expect(s3.op.docNo).toBe(s1.op.docNo);
     const ops = await db.operations.toArray();
     expect(stockByItem(ops).get(oil.id)).toBe(6);
     expect(balanceOf(ops, `customer:${c.id}`)).toBe(b(1500));

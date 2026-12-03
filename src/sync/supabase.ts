@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Operation } from '../domain/types';
+import { activeProfile, authKeyFor } from '../db/profiles';
 import type { MasterRow, MasterTable, RemoteAttachment, RemoteMaster, RemoteOp, Transport } from './engine';
 
 /**
@@ -15,7 +16,9 @@ export const syncConfigured = () => Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 let client: SupabaseClient | null = null;
 export function supabase(): SupabaseClient | null {
   if (!syncConfigured()) return null;
-  if (!client) client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+  // Each profile on the phone keeps its own sign-in.
+  const storageKey = authKeyFor(activeProfile().id);
+  if (!client) client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, ...(storageKey ? { storageKey } : {}) } });
   return client;
 }
 

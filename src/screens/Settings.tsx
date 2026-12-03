@@ -7,6 +7,7 @@ import { Share } from '@capacitor/share';
 import { db } from '../db/db';
 import { buildBackup, restoreBackup } from '../db/backup';
 import { getDevice, resetAll } from '../db/repo';
+import { activeProfile, addProfile, listProfiles, MAIN_ID, removeProfile, renameProfile, switchProfile, type Profile } from '../db/profiles';
 import { loadDemo } from '../db/seed';
 import { fmtDate, fmtTime, todayISO } from '../lib/dates';
 import { resetAccountEverywhere, syncNow, useSyncStatus } from '../sync/service';
@@ -65,6 +66,7 @@ export function SettingsScreen() {
     <div className="anim">
       <TopBar title="الإعدادات" />
       <div className="page" style={{ paddingTop: 4 }}>
+        <ProfilesCard />
         <SyncCard />
         <LockCard />
         <BackupCard />
@@ -81,6 +83,82 @@ export function SettingsScreen() {
         <button className="btn btn-g" style={{ color: 'var(--red)' }} disabled={busy} onClick={wipe}>{signedIn ? 'حذف كل البيانات (الجهاز والسحابة)' : 'حذف كل البيانات من هذا الجهاز'}</button>
         <div className="note amber">للتجربة فقط قبل بدء العمل الحقيقي. بعد بدء الاستخدام الفعلي سيُزال هذان الزران.</div>
       </div>
+    </div>
+  );
+}
+
+/* ---------------- Several accounts on this phone ---------------- */
+function ProfilesCard() {
+  const toast = useToast();
+  const [list, setList] = useState<Profile[]>(listProfiles);
+  const active = activeProfile();
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [edit, setEdit] = useState<Profile | null>(null);
+  const [ask, setAsk] = useState<Profile | null>(null);
+
+  function add() {
+    try {
+      const p = addProfile(name, new Date().toISOString());
+      setName('');
+      setAdding(false);
+      setList(listProfiles());
+      toast(`أُضيف «${p.name}» — اضغط «فتح» للعمل عليه`);
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  }
+
+  return (
+    <div className="card pad" style={{ gap: 10 }}>
+      <b>الحسابات على هذا الهاتف</b>
+      <span className="sub" style={{ fontSize: 12.5 }}>لكل حساب بياناته وتسجيل دخوله المستقل — مثلًا: العمل الحالي، وحساب آخر لإدخال ومراجعة فترة سابقة.</span>
+      {list.map((p) => {
+        const on = p.id === active.id;
+        return (
+          <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 14, background: on ? 'var(--teal-soft)' : 'var(--soft)' }}>
+            <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <b style={{ fontSize: 14.5 }}>{p.name}</b>
+              <span className="sub" style={{ fontSize: 12, direction: 'ltr', textAlign: 'right' }}>{p.email ?? 'لم يُربط ببريد بعد'}</span>
+            </span>
+            {on ? <span className="pill teal">مفتوح الآن</span> : <button className="chip on" onClick={() => switchProfile(p.id)}>فتح</button>}
+            <button className="icbtn" aria-label={`تعديل ${p.name}`} onClick={() => { setEdit(p); setName(p.name); }} style={{ width: 40, height: 40 }}>
+              <Icon name="edit" small />
+            </button>
+          </div>
+        );
+      })}
+      {adding ? (
+        <div style={{ display: 'flex', gap: 8 }}>
+          <input className="inp" autoFocus placeholder="اسم الحساب، مثلًا: بيانات سابقة" value={name} onChange={(e) => setName(e.target.value)} style={{ flex: 1 }} />
+          <button className="btn btn-d" onClick={add}>إضافة</button>
+        </div>
+      ) : (
+        <button className="btn btn-g" onClick={() => { setAdding(true); setName(''); }}><Icon name="plus" small />إضافة حساب آخر</button>
+      )}
+
+      <Sheet open={Boolean(edit)} onClose={() => { setEdit(null); setAsk(null); }}>
+        {edit && (
+          <div style={{ padding: '4px 16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <h2>تعديل الحساب</h2>
+            <label className="field"><span className="lbl">الاسم</span><input className="inp" value={name} onChange={(e) => setName(e.target.value)} /></label>
+            <button className="btn btn-p" onClick={() => { try { renameProfile(edit.id, name); setList(listProfiles()); setEdit(null); toast('حُفظ الاسم'); } catch (e) { toast((e as Error).message, true); } }}>حفظ</button>
+            {edit.id !== MAIN_ID && edit.id !== active.id && !ask && (
+              <button className="btn btn-g" style={{ color: 'var(--red)', borderColor: '#e9a79f' }} onClick={() => setAsk(edit)}>
+                <Icon name="trash" small />
+                إزالته من هذا الهاتف
+              </button>
+            )}
+            {ask && (
+              <div className="note red" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <span>تُمسح بياناته من هذا الهاتف فقط. إن كان مسجّلًا ببريد فبياناته باقية في السحابة وتعود عند فتحه من جديد.</span>
+                <button className="btn btn-d" style={{ background: 'var(--red)' }} onClick={async () => { await removeProfile(ask.id); setList(listProfiles()); setAsk(null); setEdit(null); toast('أُزيل الحساب من الهاتف'); }}>نعم، أزله</button>
+              </div>
+            )}
+            {(edit.id === MAIN_ID || edit.id === active.id) && <span className="sub" style={{ fontSize: 12 }}>{edit.id === active.id && edit.id !== MAIN_ID ? 'لإزالته افتح حسابًا آخر أولًا.' : 'الحساب الأساسي لا يُزال.'}</span>}
+          </div>
+        )}
+      </Sheet>
     </div>
   );
 }
