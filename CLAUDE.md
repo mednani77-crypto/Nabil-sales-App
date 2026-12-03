@@ -16,9 +16,11 @@ prototype (markup + a `renderVals()` script holding realistic demo data and ever
 3. Money is integer santim (`number`, integer). Use `src/domain/money.ts` helpers. No floats.
 4. Quantities are integers in the item's base unit. Use `src/domain/units.ts`.
 5. Snapshot unit name, factor and price on every operation line.
-6. (Changed by the owner, Dec 2026) Every birr Nabil receives from customers — cash sale, partial
-   payment or collection — pays the company at once (credits `company`). No wallets, no payments to
-   the company, no bank notices. Nabil's company debt = goods taken − money received from customers.
+6. (Owner's decision, Dec 2026) By default every birr Nabil receives from customers — cash sale,
+   partial payment or collection — pays the company at once (credits `company`). Money tracking
+   (wallets, payments to the company, bank notices) is an optional setting per profile; operations
+   recorded with it carry `track: true` and post the old way. The flag is fixed per operation, so
+   switching the setting never changes past figures.
 7. Every new rule in `src/domain/` gets a Vitest test in the same PR.
 8. Domain code (`src/domain/`) is pure: no React, no Dexie, no Date.now() inside calculations
    (pass dates/ids in).

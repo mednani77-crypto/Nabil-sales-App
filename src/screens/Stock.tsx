@@ -17,7 +17,9 @@ import { fmtMoney, parseBirr, toBirrInput } from '../domain/money';
 import { linesTotal } from '../domain/postings';
 import { companyReturnStates } from '../domain/stockOps';
 import { decompose } from '../domain/units';
-import { type OpeningOp, type Operation, type SaleOp } from '../domain/types';
+import { WALLETS, type OpeningOp, type Operation, type SaleOp, type WalletKey } from '../domain/types';
+import { BANK_LABEL, destinationLabel, WALLET_LABEL } from '../lib/labels';
+import { useMoneyTracking } from '../hooks/useMoneyTracking';
 import { fmtDate, fmtTime, todayISO } from '../lib/dates';
 import { opLabel } from '../lib/describe';
 import { OpActions } from '../ui/OpActions';
@@ -58,6 +60,7 @@ function CustomerReturnForm({ initialCustomer, initialInvoice }: { initialCustom
   const [condition, setCondition] = useState<'good' | 'damaged'>('good');
   const [settle, setSettle] = useState<'balance' | 'cash'>(initialCustomer ? 'balance' : 'cash');
   const [picker, setPicker] = useState<'item' | 'customer' | null>(null);
+  const track = Boolean(useMoneyTracking());
   const [busy, setBusy] = useState(false);
   const customer = customerId ? data.customersById.get(customerId) : undefined;
   const voided = voidedIds(data.ops);
@@ -70,7 +73,7 @@ function CustomerReturnForm({ initialCustomer, initialInvoice }: { initialCustom
   async function save() {
     setBusy(true);
     try {
-      await saveCustomerReturn(db, { customerId, lines: toDraft(lines), condition, settle, invoiceOpId: invoiceId ?? undefined });
+      await saveCustomerReturn(db, { customerId, lines: toDraft(lines), condition, settle, invoiceOpId: invoiceId ?? undefined, track });
       toast(condition === 'good' ? 'سُجّل المرتجع وعاد للشاحنة' : 'سُجّل المرتجع التالف دون إضافته للمتاح');
       nav(-1);
     } catch (e) {
@@ -140,7 +143,7 @@ function CustomerReturnForm({ initialCustomer, initialInvoice }: { initialCustom
             <button className={settle === 'cash' ? 'on' : ''} onClick={() => setSettle('cash')}>رد المبلغ نقدًا</button>
           </div>
           <div className="sub" style={{ fontSize: 12.5 }}>
-            {settle === 'balance' ? 'ينقص دين العميل، أو يصبح له رصيد إن لم يكن عليه دين.' : 'يخرج المبلغ من النقد في يدك، ولا يتغير رصيد العميل.'}
+            {settle === 'balance' ? 'ينقص دين العميل، أو يصبح له رصيد إن لم يكن عليه دين.' : track ? 'يخرج المبلغ من النقد في يدك، ولا يتغير رصيد العميل.' : 'المبلغ المردود يُضاف إلى دينك للشركة، ولا يتغير رصيد العميل.'}
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>قيمة المرتجع</span><b className="num" style={{ fontSize: 18 }}>{fmtMoney(value)}</b></div>
         </div>
@@ -330,6 +333,9 @@ export function OpeningScreen() {
   const [coDir, setCoDir] = useState<'owe' | 'credit'>('owe');
   const [coAmt, setCoAmt] = useState('');
   const [custs, setCusts] = useState<CustRow[]>([{ key: 'k0', name: '', amount: '', dir: 'debt' }]);
+  const trackingSetting = useMoneyTracking();
+  const track = editing ? Boolean(editing.track) : Boolean(trackingSetting);
+  const [wallets, setWallets] = useState<Record<WalletKey, string>>({ cash: '', cbe: '', ebirr: '' });
   const [stock, setStock] = useState<Record<string, { full: string; loose: string }>>({});
   const [newItem, setNewItem] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -340,8 +346,10 @@ export function OpeningScreen() {
   useEffect(() => {
     if (!editing || filled.current) return;
     filled.current = true;
-    const held = Object.values(editing.wallets ?? {}).reduce((t, v) => t + (v ?? 0), 0);
+    // Without money tracking, money held at the start already counts as paid: fold it in.
+    const held = editing.track ? 0 : Object.values(editing.wallets ?? {}).reduce((t, v) => t + (v ?? 0), 0);
     const co = editing.company - held;
+    if (editing.track) setWallets({ cash: toBirrInput(editing.wallets.cash), cbe: toBirrInput(editing.wallets.cbe), ebirr: toBirrInput(editing.wallets.ebirr) });
     setDate(editing.date);
     setCoDir(co >= 0 ? 'owe' : 'credit');
     setCoAmt(co ? toBirrInput(Math.abs(co)) : '');
@@ -392,7 +400,8 @@ export function OpeningScreen() {
       const draft = {
         company: (coDir === 'owe' ? 1 : -1) * (parseBirr(coAmt) ?? 0),
         customers,
-        wallets: { cash: 0, cbe: 0, ebirr: 0 },
+        wallets: track ? { cash: parseBirr(wallets.cash) ?? 0, cbe: parseBirr(wallets.cbe) ?? 0, ebirr: parseBirr(wallets.ebirr) ?? 0 } : { cash: 0, cbe: 0, ebirr: 0 },
+        track,
         stock: data.items.map((it) => ({ itemId: it.id, qty: stockQty(it.id) })).filter((s) => s.qty > 0),
       };
       if (editing) await replaceOpening(db, editing.id, draft);
@@ -425,8 +434,22 @@ export function OpeningScreen() {
             <button className={coDir === 'credit' ? 'on' : ''} onClick={() => setCoDir('credit')}>لصالحي</button>
           </div>
           <input className="inp num" inputMode="decimal" placeholder="0" aria-label="رصيد الشركة" value={coAmt} onChange={(e) => setCoAmt(e.target.value)} style={{ fontSize: 22, fontWeight: 700 }} />
-          <div className="sub" style={{ fontSize: 12.5 }}>هذا الرقم يشمل عادةً قيمة البضاعة الموجودة في الشاحنة، لذلك لا يُحمَّل المخزون الافتتاحي على حسابك مرة ثانية. وإن كان معك مال من العملاء لم تسلّمه بعد فاطرحه منه.</div>
+          <div className="sub" style={{ fontSize: 12.5 }}>هذا الرقم يشمل عادةً قيمة البضاعة الموجودة في الشاحنة، لذلك لا يُحمَّل المخزون الافتتاحي على حسابك مرة ثانية.{track ? '' : ' وإن كان معك مال من العملاء لم تسلّمه بعد فاطرحه منه.'}</div>
         </div>
+
+        {track && (
+          <>
+            <div className="sec">أموال العمل لديك</div>
+            <div className="card pad">
+              {WALLETS.map((w) => (
+                <label key={w} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <span style={{ flex: 1, fontWeight: 600 }}>{WALLET_LABEL[w]}</span>
+                  <input className="inp num" inputMode="decimal" placeholder="0" value={wallets[w]} onChange={(e) => setWallets({ ...wallets, [w]: e.target.value })} style={{ width: 140, textAlign: 'left' }} />
+                </label>
+              ))}
+            </div>
+          </>
+        )}
 
         <div className="sec">٢. أرصدة العملاء</div>
         {custs.map((r, i) => (
@@ -517,8 +540,9 @@ function OpDetails({ op, data }: { op: Operation; data: ReturnType<typeof useDat
         <span key={i} className="num">{l.itemName}: {l.qty} {l.unitName} × {fmtMoney(l.unitPrice)} = {fmtMoney(l.qty * l.unitPrice)}</span>
       ))}
       {lines && <b className="num">الإجمالي: {fmtMoney(linesTotal(lines))} بر</b>}
-      {op.type === 'collection' && <span className="num">المبلغ: {fmtMoney(op.amount)}{op.goods ? ` · حق ${op.goods.qty} ${op.goods.unitName} ${op.goods.itemName}` : ''}</span>}
-      {(op.type === 'transfer' || op.type === 'companyPayment') && <span className="num">المبلغ: {fmtMoney(op.amount)} — عملية قديمة لم تعد تُحتسب</span>}
+      {op.type === 'collection' && <span className="num">المبلغ: {fmtMoney(op.amount)}{op.goods ? ` · حق ${op.goods.qty} ${op.goods.unitName} ${op.goods.itemName}` : ''}{op.track ? ` · ${destinationLabel(op.destination)}${op.ref ? ` · ${op.ref}` : ''}` : ''}</span>}
+      {op.type === 'transfer' && <span className="num">المبلغ: {fmtMoney(op.amount)} · من {WALLET_LABEL[op.from]} إلى {WALLET_LABEL[op.to]}{op.track ? '' : ' — عملية قديمة لا تُحتسب'}</span>}
+      {op.type === 'companyPayment' && <span className="num">المبلغ: {fmtMoney(op.amount)} · من {WALLET_LABEL[op.source]} · {BANK_LABEL[op.bank]}{op.ref ? ` · ${op.ref}` : ''}{op.track ? '' : ' — عملية قديمة لا تُحتسب'}</span>}
       {op.type === 'customerReturn' && <span>{op.condition === 'good' ? 'صالح — عاد للشاحنة' : 'تالف'} · {op.settle === 'balance' ? 'خُصم من الرصيد' : 'رُدّ نقدًا'}</span>}
       {op.type === 'companyReturn' && <span>السبب: {op.reason}</span>}
       {op.type === 'stockCount' && op.adjustments.map((a, i) => {

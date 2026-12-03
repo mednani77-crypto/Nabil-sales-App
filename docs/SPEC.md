@@ -32,8 +32,9 @@ no salary, no forced day close.
    an item's price later never changes history.
 5. **Prices are free.** Nabil types any price; the app only *suggests* the last price used.
    No price locks, no min/max.
-6. **Money from customers pays the company at once** (owner's decision, Dec 2026, replacing the
-   wallets / payment-to-company / bank-notice design of phases 2–3). The paid part of a sale and every
+6. **Money from customers pays the company at once — unless money tracking is on** (owner's
+   decisions, Dec 2026). Money tracking (Settings) brings back the wallets / payment-to-company /
+   bank-notice design of phases 2–3 for operations recorded while it is on (`track: true`). The paid part of a sale and every
    collection credit the customer (if any) and the company account in the same operation, however
    the money arrived. Nabil's company debt = goods received − money received from customers −
    company-accepted returns. If he sells above the company price, the difference also lowers the debt.
@@ -135,6 +136,7 @@ The temporary customer can be renamed later; its id never changes.
 | 7 | Two-week parallel run with Nabil's paper notebook | in progress |
 | 7a | Nabil's simplification (Dec 2026): money from customers pays the company; wallets, payments to the company and notices removed; delete/edit anything; edit customers and items | done |
 | 7b | Several accounts on one phone (separate local database + sign-in per profile; a profile stays tied to one cloud account), date on new sales and collections | done |
+| 7c | Money tracking back as an option (Settings, per profile): wallets, transfers, payments to the company, bank notices; `track` flag per operation so switching never changes past figures; turning off can settle the wallets | in review |
 
 ## 10. Definition of done for every phase
 

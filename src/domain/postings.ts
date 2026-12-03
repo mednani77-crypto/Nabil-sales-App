@@ -1,6 +1,7 @@
 import { lineAmount, type Santim } from './money';
 import {
   customerAccount,
+  walletAccount,
   WALLETS,
   type OpLine,
   type Operation,
@@ -37,30 +38,54 @@ export function postingsOf(op: Operation): Posting[] {
         dr(customerAccount(op.customerId), total);
         cr(customerAccount(op.customerId), op.paid);
       }
-      // Rule (Nov 2026, owner's decision): money Nabil receives counts as paid to the company at once.
-      cr('company', op.paid);
+      if (!op.track) {
+        // Simple mode (default): money Nabil receives counts as paid to the company at once.
+        cr('company', op.paid);
+      } else if (op.paid > 0 && op.destination) {
+        // Money tracking on: the money sits in a wallet until Nabil pays the company,
+        // or it went straight into a company bank account (unconfirmed until the company confirms).
+        if (op.destination.kind === 'wallet') dr(walletAccount(op.destination.wallet), op.paid);
+        else cr('company', op.paid, { unconfirmed: true });
+      }
       break;
     }
 
     case 'opening':
       signed('company', op.company);
       for (const c of op.customers) signed(customerAccount(c.customerId), c.balance);
-      // Legacy: cash Nabil held at the start counts as already paid to the company.
-      for (const w of WALLETS) cr('company', op.wallets?.[w] ?? 0);
+      // Money held at the start: in its wallet when money tracking is on; otherwise it counts as
+      // already paid to the company.
+      for (const w of WALLETS) {
+        if (op.track) dr(walletAccount(w), op.wallets?.[w] ?? 0);
+        else cr('company', op.wallets?.[w] ?? 0);
+      }
       // Opening stock is intentionally NOT posted to the company account (spec rule 8).
       break;
 
     case 'collection':
-      // However the money arrived (cash, Nabil's bank, the company's bank), it pays the company.
       cr(customerAccount(op.customerId), op.amount);
-      cr('company', op.amount);
+      if (!op.track) cr('company', op.amount); // simple mode: however it arrived, it pays the company
+      else if (op.destination.kind === 'wallet') dr(walletAccount(op.destination.wallet), op.amount);
+      else cr('company', op.amount, { unconfirmed: true });
       break;
 
     case 'transfer':
+      // Only with money tracking (operations from before Dec 2026 without the flag move nothing).
+      if (op.track) {
+        cr(walletAccount(op.from), op.amount);
+        dr(walletAccount(op.to), op.amount);
+      }
+      break;
+
     case 'companyPayment':
+      if (op.track) {
+        cr(walletAccount(op.source), op.amount);
+        cr('company', op.amount, { unconfirmed: true });
+      }
+      break;
+
     case 'noticeStatus':
-      // Legacy operations from before Nov 2026 (wallets, payments to the company, notices).
-      // Collections already reduced the debt, so these no longer move money.
+      // Tracking only — never moves money. Confirmation is applied in balances.allPostings().
       break;
 
     case 'customerReturn': {
@@ -69,7 +94,8 @@ export function postingsOf(op: Operation): Posting[] {
       if (op.settle === 'cash') {
         // Cash handed back: the customer's credit is used up immediately.
         if (op.customerId) dr(customerAccount(op.customerId), value);
-        dr('company', value); // money given back is no longer "paid" to the company
+        if (op.track) cr(walletAccount('cash'), value);
+        else dr('company', value); // money given back is no longer "paid" to the company
       }
       break;
     }

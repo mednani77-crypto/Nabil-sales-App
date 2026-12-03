@@ -21,6 +21,8 @@ export interface CustomerReturnDraft {
   condition: 'good' | 'damaged';
   settle: 'balance' | 'cash';
   invoiceOpId?: string;
+  /** Money tracking on: a cash refund comes out of the cash wallet. */
+  track?: boolean;
 }
 
 export function buildCustomerReturn(
@@ -36,7 +38,7 @@ export function buildCustomerReturn(
   if (errors.length) return { ok: false, errors };
   return {
     ok: true,
-    value: { ...ctx, type: 'customerReturn', customerId: d.customerId, lines: r.value, condition: d.condition, settle: d.settle, invoiceOpId: d.invoiceOpId || undefined, syncState: 'local' },
+    value: { ...ctx, type: 'customerReturn', customerId: d.customerId, lines: r.value, condition: d.condition, settle: d.settle, invoiceOpId: d.invoiceOpId || undefined, ...(d.track ? { track: true } : {}), syncState: 'local' },
   };
 }
 

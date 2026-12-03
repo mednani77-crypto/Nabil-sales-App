@@ -75,6 +75,8 @@ export interface SaleDraft {
   /** Only used for 'partial'. */
   paid: Santim;
   destination: PayDestination | null;
+  /** Money tracking on: the paid part goes to a wallet or a company bank (destination required). */
+  track?: boolean;
 }
 
 export function salePaid(payMode: PayMode, total: Santim, partialPaid: Santim): Santim {
@@ -115,6 +117,7 @@ export function buildSale(
     if (!Number.isInteger(paid) || paid <= 0) errors.push('أدخل المبلغ المدفوع الآن');
     else if (paid >= total) errors.push(`المدفوع (${fmtMoney(paid)}) يساوي الإجمالي أو أكثر — اختر «نقدي»`);
   }
+  if (draft.track && paid > 0 && !draft.destination) errors.push('حدد أين وصل المبلغ المدفوع');
   if (errors.length) return { ok: false, errors };
 
   let customerId = draft.customerId;
@@ -134,6 +137,7 @@ export function buildSale(
     payMode: draft.payMode,
     paid,
     destination: paid > 0 ? draft.destination : null,
+    ...(draft.track ? { track: true } : {}),
     syncState: 'local',
   };
   return { ok: true, value: { op, tempCustomer } };
@@ -144,6 +148,8 @@ export interface OpeningDraft {
   customers: { customerId: string; balance: Santim }[];
   wallets: Record<WalletKey, Santim>;
   stock: { itemId: string; qty: number }[];
+  /** Money tracking on: the wallet amounts are money Nabil holds (not yet paid to the company). */
+  track?: boolean;
 }
 
 export function buildOpening(draft: OpeningDraft, ctx: OpContext): Result<OpeningOp> {
@@ -153,5 +159,6 @@ export function buildOpening(draft: OpeningDraft, ctx: OpContext): Result<Openin
   if (Object.values(draft.wallets).some((v) => v < 0)) errors.push('رصيد المحفظة لا يكون سالبًا');
   if (draft.stock.some((s) => !Number.isInteger(s.qty) || s.qty < 0)) errors.push('كميات المخزون غير صحيحة');
   if (errors.length) return { ok: false, errors };
-  return { ok: true, value: { ...ctx, type: 'opening', ...draft, syncState: 'local' } };
+  const { track, ...rest } = draft;
+  return { ok: true, value: { ...ctx, type: 'opening', ...rest, ...(track ? { track: true } : {}), syncState: 'local' } };
 }

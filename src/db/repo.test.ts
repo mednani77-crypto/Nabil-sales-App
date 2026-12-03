@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { AppDB } from './db';
-import { addCustomer, addItem, DomainError, replaceCollection, replaceReceive, replaceSale, saveCollection, saveCompanyReturn, saveCompanyReturnDecision, saveReceive, saveSale, saveVoid, stamp } from './repo';
+import { addCustomer, addItem, DomainError, getMoneyTracking, setMoneyTracking, settleWalletsToCompany, replaceCollection, replaceReceive, replaceSale, saveCollection, saveCompanyReturn, saveCompanyReturnDecision, saveReceive, saveSale, saveVoid, stamp } from './repo';
 import { loadDemo } from './seed';
 import { balanceOf, balances, companySummary, ledger, liveOps, stockByItem } from '../domain/balances';
 import { stockValue } from '../domain/units';
@@ -114,5 +114,22 @@ describe('repository', () => {
     await saveVoid(db, live.id, 'خطأ');
     ops = await db.operations.toArray();
     expect(stockByItem(ops).get(sugar.id)).toBe(-2);
+  });
+
+  it('money tracking is a per-profile setting; turning it off can settle what is in the wallets', async () => {
+    const db = freshDb();
+    expect(await getMoneyTracking(db)).toBe(false);
+    await setMoneyTracking(db, true);
+    expect(await getMoneyTracking(db)).toBe(true);
+    const c = await addCustomer(db, { name: 'زبون' });
+    await saveCollection(db, { customerId: c.id, amount: b(3000), destination: { kind: 'wallet', wallet: 'cash' }, track: true }, '2026-12-03');
+    await saveCollection(db, { customerId: c.id, amount: b(500), destination: { kind: 'wallet', wallet: 'ebirr' }, track: true }, '2026-12-03');
+    let ops = await db.operations.toArray();
+    expect(companySummary(ops).balance).toBe(0);
+    expect(await settleWalletsToCompany(db, '2026-12-03')).toBe(2);
+    ops = await db.operations.toArray();
+    expect(balanceOf(ops, 'wallet:cash')).toBe(0);
+    expect(balanceOf(ops, 'wallet:ebirr')).toBe(0);
+    expect(companySummary(ops)).toEqual({ balance: -b(3500), unconfirmed: 0 });
   });
 });
