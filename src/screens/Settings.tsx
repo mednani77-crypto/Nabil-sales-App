@@ -6,7 +6,11 @@ import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { db } from '../db/db';
 import { buildBackup, restoreBackup } from '../db/backup';
-import { getDevice, resetAll } from '../db/repo';
+import { getDevice, resetAll, setMoneyTracking, settleWalletsToCompany } from '../db/repo';
+import { useMoneyTracking } from '../hooks/useMoneyTracking';
+import { useData } from '../hooks/useData';
+import { fmtMoney } from '../domain/money';
+import { walletAccount, WALLETS } from '../domain/types';
 import { activeProfile, addProfile, listProfiles, MAIN_ID, removeProfile, renameProfile, switchProfile, type Profile } from '../db/profiles';
 import { loadDemo } from '../db/seed';
 import { fmtDate, fmtTime, todayISO } from '../lib/dates';
@@ -68,6 +72,7 @@ export function SettingsScreen() {
       <div className="page" style={{ paddingTop: 4 }}>
         <ProfilesCard />
         <SyncCard />
+        <MoneyTrackingCard />
         <LockCard />
         <BackupCard />
 
@@ -160,6 +165,75 @@ function ProfilesCard() {
         )}
       </Sheet>
     </div>
+  );
+}
+
+/* ---------------- Optional money tracking ---------------- */
+function MoneyTrackingCard() {
+  const toast = useToast();
+  const data = useData();
+  const on = useMoneyTracking();
+  const [ask, setAsk] = useState<'on' | 'off' | null>(null);
+  const held = WALLETS.reduce((t, w) => t + (data.balances.get(walletAccount(w)) ?? 0), 0);
+
+  async function turnOn() {
+    await setMoneyTracking(db, true);
+    setAsk(null);
+    toast('تتبع المال مُفعّل — ظهرت المحافظ والسداد للشركة');
+  }
+  async function turnOff(settle: boolean) {
+    if (settle && held > 0) await settleWalletsToCompany(db, todayISO());
+    await setMoneyTracking(db, false);
+    setAsk(null);
+    toast(settle && held > 0 ? 'أُوقف التتبع، واعتُبر ما في المحافظ مسددًا للشركة' : 'أُوقف تتبع المال');
+  }
+
+  return (
+    <>
+      <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px' }}>
+        <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <b>تتبع المال (المحافظ والسداد للشركة)</b>
+          <span className="sub" style={{ fontSize: 12.5 }}>
+            {on ? 'مُفعّل: المبالغ تذهب إلى محافظك، ودين الشركة ينخفض عند تسجيل السداد.' : 'غير مُفعّل: كل مبلغ من العملاء يُخصم مباشرة من دين الشركة.'}
+          </span>
+        </span>
+        <button role="switch" aria-checked={Boolean(on)} aria-label="تتبع المال" className={on ? 'btn btn-g' : 'btn btn-d'} style={{ minHeight: 44, padding: '0 16px' }} onClick={() => setAsk(on ? 'off' : 'on')}>
+          {on ? 'إيقاف' : 'تفعيل'}
+        </button>
+      </div>
+      <Sheet open={ask !== null} onClose={() => setAsk(null)}>
+        <div style={{ padding: '4px 16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {ask === 'on' ? (
+            <>
+              <h2>تفعيل تتبع المال</h2>
+              <div className="sub" style={{ lineHeight: 1.8 }}>
+                من الآن: تختار عند كل تحصيل أو بيع نقدي أين وصل المبلغ (نقد، CBE، Ebirr، أو حساب الشركة مباشرة).
+                المال يبقى في محافظك، ودين الشركة ينخفض فقط عند تسجيل «سداد للشركة». وتعود الإشعارات البنكية وواتساب.
+                <br />العمليات المسجلة قبل التفعيل لا تتغير أرقامها.
+              </div>
+              <button className="btn btn-p" onClick={turnOn}>تفعيل</button>
+            </>
+          ) : (
+            <>
+              <h2>إيقاف تتبع المال</h2>
+              <div className="sub" style={{ lineHeight: 1.8 }}>
+                من الآن: كل مبلغ من العملاء يُخصم مباشرة من دين الشركة. العمليات المسجلة قبل الإيقاف لا تتغير أرقامها.
+              </div>
+              {held > 0 ? (
+                <>
+                  <div className="note amber num">معك الآن <b>{fmtMoney(held)}</b> بر في المحافظ لم تُسجَّل كسداد للشركة.</div>
+                  <button className="btn btn-p" onClick={() => turnOff(true)}>اعتبرها مسددة للشركة ثم أوقف</button>
+                  <button className="btn btn-g" onClick={() => turnOff(false)}>أوقف دون تسوية (يبقى دين الشركة كما هو)</button>
+                </>
+              ) : (
+                <button className="btn btn-d" onClick={() => turnOff(false)}>إيقاف</button>
+              )}
+            </>
+          )}
+          <button className="btn btn-g" onClick={() => setAsk(null)}>تراجع</button>
+        </div>
+      </Sheet>
+    </>
   );
 }
 

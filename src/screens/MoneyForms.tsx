@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../db/db';
-import { DomainError, replaceCollection, saveCollection } from '../db/repo';
+import { addAttachment, DomainError, replaceCollection, saveCollection } from '../db/repo';
 import { useData } from '../hooks/useData';
 import { liveOps } from '../domain/balances';
 import { customerActivity } from '../domain/moneyOps';
@@ -14,6 +14,12 @@ import { Icon } from '../ui/Icon';
 import { TopBar, useToast } from '../ui/kit';
 import { CustomerPicker } from '../ui/pickers';
 import { DateRow, fmtBalance } from './LineForms';
+import { DuplicateWarning, fromDestination, MethodPicker, toDestination, usePhoto, type Method } from './MoneyTracking';
+import { useMoneyTracking } from '../hooks/useMoneyTracking';
+import { PhotoPicker } from '../ui/PhotoPicker';
+import { findSimilarTransfers } from '../domain/moneyOps';
+import { WALLET_LABEL } from '../lib/labels';
+import type { CompanyBank } from '../domain/types';
 
 function AmountField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
@@ -25,7 +31,8 @@ function AmountField({ label, value, onChange }: { label: string; value: string;
 }
 
 /* ================= COLLECT (new or edit) =================
- * Every birr received from a customer pays the company at once — no "where did the money go". */
+ * Simple mode: every birr received pays the company at once. With money tracking on (Settings),
+ * Nabil says where the money went: a wallet, or straight into a company bank. */
 export function CollectScreen() {
   const data = useData();
   const nav = useNavigate();
@@ -40,6 +47,14 @@ export function CollectScreen() {
   const [busy, setBusy] = useState(false);
   const today = todayISO();
   const [date, setDate] = useState(today);
+  const trackingSetting = useMoneyTracking();
+  // An edit keeps the way the original was counted; a new collection follows the setting.
+  const track = editing ? Boolean(editing.track) : Boolean(trackingSetting);
+  const [method, setMethod] = useState<Method>('cash');
+  const [bank, setBank] = useState<CompanyBank>('cbe');
+  const [ref, setRef] = useState('');
+  const [dupOk, setDupOk] = useState(false);
+  const photo = usePhoto();
 
   const customer = customerId ? data.customersById.get(customerId) : undefined;
   const who = useMemo(() => (customerId ? { customerId } : null), [customerId]);
@@ -55,6 +70,10 @@ export function CollectScreen() {
     setCustomerId(editing.customerId);
     setDate(editing.date);
     setInvoiceOpId(editing.invoiceOpId ?? '');
+    const d = fromDestination(editing.destination);
+    setMethod(d.method);
+    setBank(d.bank);
+    setRef(editing.ref ?? '');
     if (editing.goods) {
       gs.setMode('goods', false);
       gs.setG({ itemId: editing.goods.itemId, unitName: editing.goods.unitName, qty: String(editing.goods.qty), price: toBirrInput(editing.goods.unitPrice) });
@@ -74,17 +93,30 @@ export function CollectScreen() {
         .slice(0, 6)
     : [];
 
-  async function save() {
+  const dups = track && method === 'company' && amt > 0 && !dupOk ? findSimilarTransfers(editing ? opsForBalance : data.ops, { bank, amount: amt, ref, date }) : [];
+
+  async function save(force = false) {
+    if (dups.length && !force) return toast('راجع تنبيه الحوالة المشابهة أولًا', true);
     setBusy(true);
     try {
-      const draft = { customerId, amount: amt, destination: null, invoiceOpId: invoiceOpId || undefined, goods: byGoods ? gs.goods : undefined };
-      if (editing) {
-        await replaceCollection(db, editing.id, draft, date);
-        toast('عُدّل التحصيل');
-      } else {
-        await saveCollection(db, draft, date);
-        toast(`تم التحصيل · انخفض دينك للشركة ${fmtMoney(amt)} بر`);
-      }
+      const draft = {
+        customerId,
+        amount: amt,
+        destination: track ? toDestination(method, bank) : null,
+        ref: track && method !== 'cash' ? ref : undefined,
+        invoiceOpId: invoiceOpId || undefined,
+        goods: byGoods ? gs.goods : undefined,
+        track,
+      };
+      const op = editing ? await replaceCollection(db, editing.id, draft, date) : await saveCollection(db, draft, date);
+      if (track && photo.blob && method !== 'cash') await addAttachment(db, op.id, photo.blob);
+      if (editing) toast('عُدّل التحصيل');
+      else if (!track) toast(`تم التحصيل · انخفض دينك للشركة ${fmtMoney(amt)} بر`);
+      else if (method === 'company') {
+        toast('تم التحصيل وسُجّل كسداد للشركة — شارك الإشعار الآن');
+        nav('/notices?f=recorded', { replace: true });
+        return;
+      } else toast(`تم التحصيل وأُضيف إلى ${WALLET_LABEL[method]}`);
       nav(-1);
     } catch (e) {
       toast(e instanceof DomainError ? e.errors.join('\n') : 'تعذّر الحفظ', true);
@@ -101,7 +133,7 @@ export function CollectScreen() {
           <span className="avatar"><Icon name="user" /></span>
           <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
             <span style={{ fontWeight: 600 }}>{customer ? customer.name : 'اختر العميل'}</span>
-            <span className="sub num">{act ? `الرصيد: ${fmtBalance(act.balance)}` : 'التحصيل يُخصم من رصيده ومن دينك للشركة'}</span>
+            <span className="sub num">{act ? `الرصيد: ${fmtBalance(act.balance)}` : track ? 'التحصيل يُخصم من رصيد العميل' : 'التحصيل يُخصم من رصيده ومن دينك للشركة'}</span>
           </span>
           <span style={{ fontSize: 13, color: 'var(--blue)', fontWeight: 600 }}>{customer ? 'تغيير' : 'اختيار'}</span>
         </button>
@@ -131,6 +163,20 @@ export function CollectScreen() {
           )}
         </div>
 
+        {track && (
+          <>
+            <span className="lbl" style={{ margin: '0 4px' }}>كيف وصل المبلغ؟</span>
+            <MethodPicker method={method} setMethod={(m) => { setMethod(m); setDupOk(false); }} bank={bank} setBank={(b) => { setBank(b); setDupOk(false); }} />
+            {method !== 'cash' && (
+              <label className="field">
+                <span className="lbl">الرقم المرجعي للحوالة (اختياري)</span>
+                <input className="inp num" dir="ltr" style={{ textAlign: 'right' }} placeholder="FT26298…" value={ref} onChange={(e) => { setRef(e.target.value); setDupOk(false); }} />
+              </label>
+            )}
+            {method !== 'cash' && <PhotoPicker preview={photo.url} onPick={photo.setBlob} label="إرفاق صورة إثبات التحويل (اختياري)" />}
+          </>
+        )}
+
         {openInvoices.length > 0 && (
           <>
             <span className="lbl" style={{ margin: '0 4px' }}>ربط بفاتورة (اختياري)</span>
@@ -144,10 +190,11 @@ export function CollectScreen() {
             </div>
           </>
         )}
-        <div className="sub" style={{ padding: '0 4px', fontSize: 12.5 }}>كل مبلغ تستلمه من العملاء يُخصم مباشرة من دينك للشركة.</div>
+        {dups.length > 0 && <DuplicateWarning items={dups} onForce={() => { setDupOk(true); void save(true); }} />}
+        {!track && <div className="sub" style={{ padding: '0 4px', fontSize: 12.5 }}>كل مبلغ تستلمه من العملاء يُخصم مباشرة من دينك للشركة.</div>}
       </div>
       <div className="foot">
-        <button className="btn btn-p btn-block" style={{ minHeight: 56 }} disabled={busy} onClick={save}>
+        <button className="btn btn-p btn-block" style={{ minHeight: 56 }} disabled={busy} onClick={() => save()}>
           <Icon name="check" />
           {editing ? 'حفظ التعديل' : 'حفظ التحصيل'}{amt > 0 && <> · <span className="num">{fmtMoney(amt)}</span> بر</>}
         </button>

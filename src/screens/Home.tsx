@@ -7,7 +7,9 @@ import { companyReturnStates, pendingCompanyReturnsValue } from '../domain/stock
 import { fmtMoney } from '../domain/money';
 import { linesTotal } from '../domain/postings';
 import { stockValue } from '../domain/units';
-import { customerAccount, type SaleOp } from '../domain/types';
+import { customerAccount, walletAccount, WALLETS, type SaleOp } from '../domain/types';
+import { noticeCounts } from '../domain/notices';
+import { useMoneyTracking } from '../hooks/useMoneyTracking';
 import { addDaysISO, fmtDay, fmtLongDate, fmtTime, shortWeekday, todayISO } from '../lib/dates';
 import { Icon, type IconName } from '../ui/Icon';
 import { invoiceStatus } from './Invoices';
@@ -16,6 +18,8 @@ export function HomeScreen() {
   const data = useData();
   const today = todayISO();
   const sToday = salesOn(data.ops, today);
+  const tracking = Boolean(useMoneyTracking());
+  const money = WALLETS.reduce((t, w) => t + (data.balances.get(walletAccount(w)) ?? 0), 0);
 
   let recv = 0;
   let credit = 0;
@@ -30,7 +34,7 @@ export function HomeScreen() {
     .reduce((t, p) => t + p.credit, 0);
   const truckValue = [...data.itemsById.values()].reduce((t, it) => t + stockValue(it, data.stock.get(it.id) ?? 0), 0);
   const pendRet = pendingCompanyReturnsValue(data.ops);
-  const covered = truckValue + recv - credit + pendRet;
+  const covered = truckValue + recv - credit + money + pendRet;
   const diff = data.company.balance - covered;
 
   const days = Array.from({ length: 7 }, (_, i) => addDaysISO(today, i - 6));
@@ -45,6 +49,11 @@ export function HomeScreen() {
   const pendCount = companyReturnStates(data.ops).filter((r) => r.state === 'pending').length;
   if (pendCount) alerts.push({ n: pendCount, title: 'مرتجعات بانتظار قبول الشركة', sub: `${fmtMoney(pendRet)} بر`, to: '/returns?tab=co', tone: 'grey' });
   if (low.length) alerts.push({ n: low.length, title: 'مخزون منخفض في الشاحنة', sub: low.map((i) => i.name).join('، '), to: '/truck', tone: 'grey' });
+  if (tracking) {
+    const nc = noticeCounts(data.ops);
+    if (nc.recorded) alerts.push({ n: nc.recorded, title: 'إشعارات لم تُرسل إلى واتساب', sub: 'شاركها في مجموعة التحصيلات', to: '/notices?f=recorded', tone: 'amber' });
+    if (nc.sent) alerts.push({ n: nc.sent, title: 'سدادات بانتظار تأكيد الشركة', sub: `${fmtMoney(data.company.unconfirmed)} بر غير مؤكد بعد`, to: '/notices?f=sent', tone: 'blue' });
+  }
   if (temps.length) alerts.push({ n: temps.length, title: 'ديون مؤقتة بلا اسم', sub: 'سمِّ أصحابها حتى لا تختلط الديون', to: '/customers?f=temp', tone: 'amber' });
 
   const recent = liveOps(data.ops)
@@ -77,7 +86,11 @@ export function HomeScreen() {
           {fmtMoney(data.company.balance)} <span style={{ fontSize: 15, fontWeight: 500, color: '#b9c4d2' }}>بر</span>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-          <span className="tag">ما أخذته من المخزن − ما استلمته من العملاء</span>
+          {tracking || data.company.unconfirmed ? (
+            <span className="tag">غير مؤكد لدى الشركة <b className="num" style={{ color: '#f7c65c' }}>{fmtMoney(data.company.unconfirmed)}</b></span>
+          ) : (
+            <span className="tag">ما أخذته من المخزن − ما استلمته من العملاء</span>
+          )}
         </div>
         <span className="road" />
       </Link>
@@ -88,11 +101,19 @@ export function HomeScreen() {
           <span className="v num">{fmtMoney(recv)}</span>
           {credit > 0 && <span style={{ fontSize: 12, color: 'var(--teal-ink)', fontWeight: 600 }}>أرصدة لصالحهم {fmtMoney(credit)}</span>}
         </Link>
-        <Link to="/company" className="card kpi">
-          <span className="sub">استلمت اليوم من العملاء</span>
-          <span className="v num">{fmtMoney(receivedToday)}</span>
-          <span style={{ fontSize: 12, color: 'var(--teal-ink)', fontWeight: 600 }}>خُصم من دين الشركة</span>
-        </Link>
+        {tracking || money ? (
+          <Link to="/money" className="card kpi">
+            <span className="sub">أموال العمل لديّ</span>
+            <span className="v num">{fmtMoney(money)}</span>
+            <span style={{ fontSize: 12, color: 'var(--teal-ink)', fontWeight: 600 }}>نقد · CBE · Ebirr</span>
+          </Link>
+        ) : (
+          <Link to="/company" className="card kpi">
+            <span className="sub">استلمت اليوم من العملاء</span>
+            <span className="v num">{fmtMoney(receivedToday)}</span>
+            <span style={{ fontSize: 12, color: 'var(--teal-ink)', fontWeight: 600 }}>خُصم من دين الشركة</span>
+          </Link>
+        )}
       </div>
 
       <div className="card pad" style={{ gap: 12 }}>
@@ -143,10 +164,13 @@ export function HomeScreen() {
       <div className="grid3">
         <QA to="/receive" icon="truck" label="استلام بضاعة" bg="var(--blue-soft)" fg="var(--blue)" />
         <QA to="/collect" icon="down" label="تحصيل" bg="var(--teal-soft)" fg="var(--teal-ink)" />
+        {tracking && <QA to="/pay" icon="up" label="سداد للشركة" bg="var(--amber-soft)" fg="var(--amber-ink)" />}
+        {tracking && <QA to="/transfer" icon="swap" label="تحويل" bg="var(--ground)" fg="#33414f" />}
         <QA to="/returns" icon="ret" label="مرتجع" bg="var(--red-soft)" fg="var(--red)" />
         <QA to="/count" icon="count" label="جرد الشاحنة" bg="var(--ground)" fg="#33414f" />
         <QA to="/reports" icon="file" label="كشف حساب" bg="var(--blue-soft)" fg="var(--blue)" />
         <QA to="/reports?tab=reports" icon="menu" label="التقارير و Excel" bg="var(--ground)" fg="#33414f" />
+        {tracking && <QA to="/notices" icon="chat" label="الإشعارات" bg="var(--ground)" fg="#33414f" />}
       </div>
 
       <div className="card pad" style={{ gap: 12 }}>
@@ -154,7 +178,7 @@ export function HomeScreen() {
           <span style={{ fontWeight: 600, fontSize: 15, flex: 1 }}>هل يغطي ما لديّ دين الشركة؟</span>
           <span className="num sub">{fmtMoney(covered)}</span>
         </div>
-        <CoverageBar parts={[[truckValue, 'var(--blue)', 'بضاعة الشاحنة'], [recv - credit, 'var(--amber)', 'ديون العملاء'], ...(pendRet ? [[pendRet, '#8593a3', 'مرتجعات معلّقة'] as [number, string, string]] : [])]} />
+        <CoverageBar parts={[[truckValue, 'var(--blue)', 'بضاعة الشاحنة'], [recv - credit, 'var(--amber)', 'ديون العملاء'], ...(money ? [[money, 'var(--teal)', 'أموال العمل'] as [number, string, string]] : []), ...(pendRet ? [[pendRet, '#8593a3', 'مرتجعات معلّقة'] as [number, string, string]] : [])]} />
         <div style={{ fontSize: 12.5, fontWeight: 600, color: Math.abs(diff) <= 100000 ? 'var(--teal-ink)' : 'var(--red)' }}>
           {Math.abs(diff) < 100
             ? 'مطابق تمامًا لدين الشركة'

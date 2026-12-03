@@ -5,7 +5,9 @@ import { DomainError, replaceReceive, replaceSale, saveReceive, saveSale } from 
 import { useData } from '../hooks/useData';
 import { balanceOf, stockByItem } from '../domain/balances';
 import { fmtMoney, parseBirr, toBirrInput } from '../domain/money';
-import { customerAccount, type OpLine, type Operation, type PayMode } from '../domain/types';
+import { customerAccount, type CompanyBank, type OpLine, type Operation, type PayMode } from '../domain/types';
+import { useMoneyTracking } from '../hooks/useMoneyTracking';
+import { fromDestination, MethodPicker, toDestination, type Method } from './MoneyTracking';
 import { fmtDate, todayISO } from '../lib/dates';
 import { Icon } from '../ui/Icon';
 import { TopBar, useToast } from '../ui/kit';
@@ -82,6 +84,11 @@ export function SaleScreen() {
   const toast = useToast();
   const [params] = useSearchParams();
   const { op: editing, view } = useEditing(data, 'sale');
+  const trackingSetting = useMoneyTracking();
+  // An edit keeps the way the original was counted; a new sale follows the setting.
+  const track = editing ? Boolean(editing.track) : Boolean(trackingSetting);
+  const [method, setMethod] = useState<Method>('cash');
+  const [bank, setBank] = useState<CompanyBank>('cbe');
   const [lines, setLines] = useState<LineState[]>([]);
   const [customerId, setCustomerId] = useState<string | null>(params.get('customer'));
   const [payMode, setPayMode] = useState<PayMode>(params.get('customer') ? 'credit' : 'cash');
@@ -98,6 +105,9 @@ export function SaleScreen() {
     setLines(toLineState(editing.lines));
     setCustomerId(editing.customerId);
     setPayMode(editing.payMode);
+    const d = fromDestination(editing.destination);
+    setMethod(d.method);
+    setBank(d.bank);
     if (editing.payMode === 'partial') setPaidText(toBirrInput(editing.paid));
   }, [editing]);
 
@@ -114,7 +124,7 @@ export function SaleScreen() {
   async function save() {
     setBusy(true);
     try {
-      const draft = { customerId, lines: toDraft(lines), payMode, paid: parseBirr(paidText) ?? 0, destination: null };
+      const draft = { customerId, lines: toDraft(lines), payMode, paid: parseBirr(paidText) ?? 0, destination: track ? toDestination(method, bank) : null, track };
       const r = editing ? await replaceSale(db, editing.id, draft, date) : await saveSale(db, draft, date);
       if (editing) toast(`عُدّلت الفاتورة ${r.op.docNo}`);
       nav(`/invoices/${r.op.id}${editing ? '' : '?done=1'}`, { replace: true });
@@ -167,6 +177,13 @@ export function SaleScreen() {
               <input className="inp num" inputMode="decimal" placeholder="0" value={paidText} onChange={(e) => setPaidText(e.target.value)} />
             </label>
           )}
+          {track && paid > 0 && (
+            <>
+              <span className="lbl">أين وصل المبلغ المدفوع؟</span>
+              <MethodPicker compact method={method} setMethod={setMethod} bank={bank} setBank={setBank} />
+              {method === 'company' && <div className="note blue">يُسجَّل تلقائيًا كسداد للشركة مرة واحدة فقط، ويُتابع كإشعار حتى تؤكده الشركة.</div>}
+            </>
+          )}
           <div className="grid2" style={{ gap: 8 }}>
             <div style={{ background: 'var(--teal-soft)', borderRadius: 14, padding: '10px 12px' }}>
               <div style={{ fontSize: 12, color: 'var(--teal-ink)' }}>المدفوع</div>
@@ -186,7 +203,7 @@ export function SaleScreen() {
                   : `${customer.name} دفع كامل المبلغ الآن — لن يبقى عليه شيء من هذه الفاتورة`}
             </div>
           )}
-          {paid > 0 && <div className="sub" style={{ fontSize: 12.5 }}>المبلغ المدفوع يُخصم مباشرة من دينك للشركة.</div>}
+          {paid > 0 && !track && <div className="sub" style={{ fontSize: 12.5 }}>المبلغ المدفوع يُخصم مباشرة من دينك للشركة.</div>}
           {!customer && rem > 0 && (
             <div className="note amber">بيع آجل دون اسم: سيُنشأ دين مؤقت مستقل برقم خاص، يمكنك تسمية صاحبه لاحقًا.</div>
           )}

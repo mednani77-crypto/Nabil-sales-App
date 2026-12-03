@@ -6,7 +6,7 @@ import { linesTotal } from '../domain/postings';
 import { liveOps, voidedIds } from '../domain/balances';
 import type { PayMode, SaleOp } from '../domain/types';
 import { fmtDate, fmtDay, fmtTime } from '../lib/dates';
-import { PAY_MODE_LABEL } from '../lib/labels';
+import { destinationLabel, PAY_MODE_LABEL } from '../lib/labels';
 import { OpActions } from '../ui/OpActions';
 import { Icon } from '../ui/Icon';
 import { SearchField, Sheet, TopBar, useToast } from '../ui/kit';
@@ -125,6 +125,7 @@ export function InvoiceDetailScreen() {
             <Row label="الإجمالي" value={fmtMoney(total)} big />
             <Row label={`المدفوع (${PAY_MODE_LABEL[s.payMode]})`} value={fmtMoney(s.paid)} color="var(--teal-ink)" />
             <Row label="المتبقي" value={fmtMoney(total - s.paid)} color="var(--red)" />
+            {s.track && s.paid > 0 && <div className="sub">وصل المدفوع إلى: {destinationLabel(s.destination)}</div>}
           </div>
           <div className="sub" style={{ fontSize: 12 }}>الأسعار محفوظة كما كانت وقت البيع، ولا تتغير بتغيّر الأسعار لاحقًا.</div>
         </div>

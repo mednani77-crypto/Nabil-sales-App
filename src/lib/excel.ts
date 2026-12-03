@@ -1,8 +1,10 @@
-import { ledger, liveOps, stockByItem } from '../domain/balances';
+import { allPostings, ledger, liveOps, stockByItem } from '../domain/balances';
+import { notices } from '../domain/notices';
+import { BANK_LABEL, WALLET_LABEL } from './labels';
 import { customerActivity } from '../domain/moneyOps';
 import { linesTotal } from '../domain/postings';
 import { decompose, stockValue } from '../domain/units';
-import type { Customer, Item, Operation, SaleOp } from '../domain/types';
+import type { Customer, Item, Operation, SaleOp, WalletKey } from '../domain/types';
 import { describePosting } from './describe';
 import { fmtDateDMY } from './statement';
 
@@ -50,12 +52,32 @@ export function reportTables(ops: Operation[], items: Item[], customers: Custome
     stockRows.push([it.name, decompose(it, q).label, q, birr(stockValue(it, q))]);
   }
 
+  // Money tracking (optional): payments to the company and wallet movements, when there are any.
+  const extra: Record<string, (string | number)[][]> = {};
+  const pays = notices(ops).filter((x) => inRange(x.date, from, to)).reverse();
+  if (pays.length) {
+    const STATUS = { recorded: 'لم يُرسل', sent: 'أُرسل · بانتظار الشركة', confirmed: 'مؤكد' } as const;
+    extra['سدادات الشركة'] = [
+      ['التاريخ', 'بنك الشركة', 'المبلغ', 'المرجع', 'المصدر', 'حالة الإشعار'],
+      ...pays.map((n) => [fmtDateDMY(n.date), BANK_LABEL[n.bank], birr(n.amount), n.ref ?? '', n.from.kind === 'wallet' ? WALLET_LABEL[n.from.wallet] : `مباشر من ${cname(n.from.customerId)}`, STATUS[n.status]]),
+    ];
+  }
+  const walletMoves = allPostings(ops).filter((p) => p.account.startsWith('wallet:') && inRange(p.date, from, to));
+  if (walletMoves.length) {
+    extra['حركة المحافظ'] = [
+      ['التاريخ', 'المحفظة', 'البيان', 'داخل', 'خارج'],
+      ...walletMoves.map((p) => [fmtDateDMY(p.date), WALLET_LABEL[p.account.slice(7) as WalletKey], describePosting(p, byId.get(p.opId), cmap), p.debit ? birr(p.debit) : '', p.credit ? birr(p.credit) : '']),
+    ];
+  }
+
   return {
     'كشف الشركة': company,
     'أرصدة العملاء': custRows,
     'المبيعات': salesRows,
     'التحصيلات': colRows,
     'مخزون الشاحنة': stockRows,
+    ...(extra['سدادات الشركة'] ? { 'سدادات الشركة': extra['سدادات الشركة'] } : {}),
+    ...(extra['حركة المحافظ'] ? { 'حركة المحافظ': extra['حركة المحافظ'] } : {}),
   };
 }
 
