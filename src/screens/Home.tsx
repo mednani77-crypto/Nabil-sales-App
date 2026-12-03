@@ -95,15 +95,6 @@ export function HomeScreen() {
         <span className="road" />
       </Link>
 
-      <Link to="/assistant" className="askbar">
-        <span className="b"><Icon name="mic" /></span>
-        <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <span style={{ fontWeight: 700 }}>المساعد الصوتي</span>
-          <span className="sub">قل ما فعلت، وأجهّز لك الفاتورة أو التحصيل</span>
-        </span>
-        <Icon name="chevron" small style={{ color: '#8593a3' }} />
-      </Link>
-
       <div className="grid2">
         <Link to="/customers" className="card kpi">
           <span className="sub">ديون العملاء</span>

@@ -1,5 +1,5 @@
-// What the assistant asks Claude: the instructions, the fixed answer structure (`interpret` tool),
-// and the request body. Kept apart from the server so it can be tried locally against samples.
+// What the assistant asks Claude: the instructions, the answer's shape (a JSON schema enforced
+// with structured outputs) and the request body. Kept apart from the server code.
 
 export const MAX_TEXT = 1500;
 const MAX_ITEMS = 400;
@@ -8,8 +8,8 @@ const MAX_CUSTOMERS = 1500;
 export const SYSTEM = `You help Nabil, a truck sales rep for the food company SYSCO in Dire Dawa, Ethiopia.
 He speaks (or types) in Arabic, often Yemeni or Gulf dialect, sometimes with Amharic or Somali words,
 and sometimes fully in Amharic, Somali or English. Speech recognition may garble words. Turn what he
-said into exactly ONE thing by calling the interpret tool. Money is Ethiopian birr. Never invent
-anything he did not say. Always write summary in Arabic.
+said into exactly ONE thing, answered as the JSON object described by the schema. Money is Ethiopian
+birr. Never invent anything he did not say. Always write summary in Arabic.
 
 Kinds:
 - sale: he sold goods to a customer ("بعت", "اعطيت", "عطيت", "نزّلت لـ", "حطيت لـ").
@@ -51,38 +51,38 @@ method (only if he says where the money went): كاش/نقد/في جيبي = cas
 summary: one short Arabic sentence that restates what you understood with the numbers
 (e.g. "بيع آجل لأحمد: 3 كنتال رز بسعر 1800") or says exactly what is missing.`;
 
-const UNITS_LINE = { type: 'object', properties: { itemId: { type: 'string' }, unitName: { type: 'string' }, qty: { type: 'number', description: 'quantity in unitName' }, unitPrice: { type: 'number', description: 'birr per unit, only if he said a price' } }, required: ['itemId', 'unitName', 'qty'] };
+const UNITS_LINE = { type: 'object', properties: { itemId: { type: 'string' }, unitName: { type: 'string' }, qty: { type: 'number', description: 'quantity in unitName' }, unitPrice: { type: 'number', description: 'birr per unit, only if he said a price' } }, required: ['itemId', 'unitName', 'qty'], additionalProperties: false };
 
-export const INTERPRET = {
-  name: 'interpret',
-  description: "Record how you understood Nabil's words: one operation for the app, or one question.",
-  input_schema: {
-    type: 'object',
-    properties: {
-      kind: { type: 'string', enum: ['sale', 'collection', 'receive', 'question', 'unclear'] },
-      customerId: { type: 'string', description: 'id from the customer list' },
-      customerName: { type: 'string', description: 'name as said, when it matches no customer in the list' },
-      lines: { type: 'array', items: UNITS_LINE, description: 'goods of a sale or receive' },
-      payMode: { type: 'string', enum: ['cash', 'credit', 'partial'] },
-      paid: { type: 'number', description: 'birr paid now, for a partial sale' },
-      amount: { type: 'number', description: 'birr collected' },
-      goods: { type: 'object', properties: { itemId: { type: 'string' }, unitName: { type: 'string' }, qty: { type: 'number' } }, required: ['itemId', 'unitName', 'qty'], description: 'collection said as worth of goods' },
-      method: { type: 'string', enum: ['cash', 'cbe', 'ebirr', 'company'] },
-      date: { type: 'string', description: 'YYYY-MM-DD, only when not today' },
-      question: {
-        type: 'object',
-        properties: {
-          topic: { type: 'string', enum: ['customer_balance', 'company_balance', 'item_stock', 'sales_today'] },
-          customerId: { type: 'string' },
-          itemId: { type: 'string' },
-        },
-        required: ['topic'],
+/** The answer's shape. Structured outputs guarantee valid JSON in this shape (every object needs
+ *  additionalProperties: false; fields not in `required` are optional). */
+export const ANSWER_SCHEMA = {
+  type: 'object',
+  properties: {
+    kind: { type: 'string', enum: ['sale', 'collection', 'receive', 'question', 'unclear'] },
+    customerId: { type: 'string', description: 'id from the customer list' },
+    customerName: { type: 'string', description: 'name as said, when it matches no customer in the list' },
+    lines: { type: 'array', items: UNITS_LINE, description: 'goods of a sale or receive' },
+    payMode: { type: 'string', enum: ['cash', 'credit', 'partial'] },
+    paid: { type: 'number', description: 'birr paid now, for a partial sale' },
+    amount: { type: 'number', description: 'birr collected' },
+    goods: { type: 'object', properties: { itemId: { type: 'string' }, unitName: { type: 'string' }, qty: { type: 'number' } }, required: ['itemId', 'unitName', 'qty'], additionalProperties: false, description: 'collection said as worth of goods' },
+    method: { type: 'string', enum: ['cash', 'cbe', 'ebirr', 'company'] },
+    date: { type: 'string', description: 'YYYY-MM-DD, only when not today' },
+    question: {
+      type: 'object',
+      properties: {
+        topic: { type: 'string', enum: ['customer_balance', 'company_balance', 'item_stock', 'sales_today'] },
+        customerId: { type: 'string' },
+        itemId: { type: 'string' },
       },
-      unknownItems: { type: 'array', items: { type: 'string' } },
-      summary: { type: 'string', description: 'one short Arabic sentence' },
+      required: ['topic'],
+      additionalProperties: false,
     },
-    required: ['kind', 'summary'],
+    unknownItems: { type: 'array', items: { type: 'string' } },
+    summary: { type: 'string', description: 'one short Arabic sentence' },
   },
+  required: ['kind', 'summary'],
+  additionalProperties: false,
 };
 
 export interface Catalog {
@@ -121,14 +121,15 @@ export function catalogText(c: Catalog): string {
   return `Today: ${c.today}\n\nItems (id | name | units with usual price in birr):\n${items || '(none)'}\n\nCustomers (id | name):\n${customers || '(none)'}`;
 }
 
-/** The Messages API request for one utterance. */
+/** The Messages API request for one utterance (API version 2026-10-21). No up-front thinking
+ *  (`between_tools`) keeps the answer quick; structured outputs keep it in the schema's shape. */
 export function buildRequest(cat: Catalog, model: string) {
   return {
     model,
-    max_tokens: 1024,
+    max_tokens: 2048,
+    thinking: { type: 'between_tools' },
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: ANSWER_SCHEMA } },
     system: SYSTEM,
-    tools: [INTERPRET],
-    tool_choice: { type: 'tool', name: 'interpret' },
     messages: [
       {
         role: 'user',

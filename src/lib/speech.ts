@@ -92,6 +92,8 @@ export async function recognize(lang: string, onInterim: (t: string) => void): P
     rec.continuous = false;
     rec.maxAlternatives = 1;
     let finalText = '';
+    // Some browsers never end on their own when they hear nothing.
+    const timer = window.setTimeout(() => rec.stop(), 15000);
     rec.onresult = (e) => {
       let interim = '';
       finalText = '';
@@ -103,12 +105,14 @@ export async function recognize(lang: string, onInterim: (t: string) => void): P
       onInterim((finalText + ' ' + interim).trim());
     };
     rec.onerror = (e) => {
+      window.clearTimeout(timer);
       webActive = null;
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') reject(new SpeechError('permission'));
       else if (e.error === 'no-speech' || e.error === 'aborted') resolve('');
       else reject(new SpeechError('failed'));
     };
     rec.onend = () => {
+      window.clearTimeout(timer);
       webActive = null;
       resolve(finalText.trim());
     };

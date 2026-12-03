@@ -118,6 +118,8 @@ The temporary customer can be renamed later; its id never changes.
   the call (`assistant_bump`, migration `0003`, default 200 a day per account, `ASSISTANT_DAILY_LIMIT`),
   and calls Claude (`ASSISTANT_MODEL`, default `claude-sonnet-5-5`); `prompt.ts` holds the instructions
   and the `interpret` tool schema. Secret `ANTHROPIC_API_KEY` is set in the Supabase dashboard only.
+- Claude Sonnet 5.5 rejects forced tool choice, so the answer is requested as structured output
+  (`output_config.format` JSON schema, API version `2026-10-21`, `thinking: between_tools`).
 - The model only proposes. `planFrom` drops unknown ids, converts birr to santim, keeps quantities whole
   (half a carton → pieces), and the form shows "جهّزها المساعد — راجعها ثم احفظ". A saved draft cannot be
   opened a second time from the assistant.
@@ -147,7 +149,7 @@ The temporary customer can be renamed later; its id never changes.
 | 7a | Nabil's simplification (Dec 2026): money from customers pays the company; wallets, payments to the company and notices removed; delete/edit anything; edit customers and items | done |
 | 7b | Several accounts on one phone (separate local database + sign-in per profile; a profile stays tied to one cloud account), date on new sales and collections | done |
 | 7c | Money tracking back as an option (Settings, per profile): wallets, transfers, payments to the company, bank notices; `track` flag per operation so switching never changes past figures; turning off can settle the wallets | in review |
-| 7d | Voice assistant (`/assistant`): phone speech-to-text (Android recogniser / Web Speech) or typing → edge function `assistant` (Claude, forced `interpret` tool, key only in Supabase secrets, signed-in users only, daily cap per account) → the app checks ids and numbers (`src/lib/assistant.ts`) and opens the normal sale / collection / receive form filled in for review; questions (customer balance, company balance, truck stock, today's sales) answered from the app's own figures. Never saves by itself | in review |
+| 7d | Voice assistant: a floating, draggable bubble on every screen (and, if turned on in Settings, over other apps: Android `BubbleService` + `BubblePlugin`, needs "display over other apps") opens the assistant sheet and listens at once; phone speech-to-text (Android recogniser / Web Speech) or typing → edge function `assistant` (Claude, structured JSON answer, key only in Supabase secrets, signed-in users only, daily cap per account) → the app checks ids and numbers (`src/lib/assistant.ts`) and opens the normal sale / collection / receive form filled in for review; questions (customer balance, company balance, truck stock, today's sales) answered from the app's own figures. Never saves by itself | in review |
 
 ## 10. Definition of done for every phase
 

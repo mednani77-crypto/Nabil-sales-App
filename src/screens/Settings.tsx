@@ -20,6 +20,7 @@ import { Icon } from '../ui/Icon';
 import { TopBar, useToast } from '../ui/kit';
 import { PinPad, setPin, usePinEnabled } from '../ui/Lock';
 import { Sheet } from '../ui/kit';
+import { askOverlayPermission, bubbleStatus, outsideBubbleSupported, setOutsideBubble } from '../lib/bubble';
 
 export function SettingsScreen() {
   const toast = useToast();
@@ -73,6 +74,7 @@ export function SettingsScreen() {
         <ProfilesCard />
         <SyncCard />
         <MoneyTrackingCard />
+        <BubbleCard />
         <LockCard />
         <BackupCard />
 
@@ -169,6 +171,53 @@ function ProfilesCard() {
 }
 
 /* ---------------- Optional money tracking ---------------- */
+/** The assistant bubble over other apps (Android). Inside the app the bubble is always there. */
+function BubbleCard() {
+  const [st, setSt] = useState<{ enabled: boolean; canDraw: boolean } | null>(null);
+  useEffect(() => {
+    if (!outsideBubbleSupported()) return;
+    const refresh = () => void bubbleStatus().then(setSt);
+    refresh();
+    // Coming back from Android's permission page.
+    const onVis = () => document.visibilityState === 'visible' && refresh();
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+  if (!outsideBubbleSupported()) return null;
+  const on = Boolean(st?.enabled);
+  const needsPermission = on && st?.canDraw === false;
+
+  async function toggle() {
+    const next = await setOutsideBubble(!on);
+    setSt(next);
+    if (!on && next && !next.canDraw) await askOverlayPermission();
+  }
+
+  return (
+    <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '14px 16px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <b>فقاعة المساعد فوق التطبيقات الأخرى</b>
+          <span className="sub" style={{ fontSize: 12.5 }}>
+            {on && !needsPermission
+              ? 'مُفعّلة: عندما تخرج من التطبيق تبقى الفقاعة على الشاشة. اضغطها لتسجيل عملية بالصوت، واسحبها لتحريكها.'
+              : 'داخل التطبيق الفقاعة موجودة دائمًا. فعّل هذا لتظهر أيضًا فوق واتساب وباقي التطبيقات.'}
+          </span>
+        </span>
+        <button role="switch" aria-checked={on} aria-label="فقاعة المساعد فوق التطبيقات" className={on ? 'btn btn-g' : 'btn btn-d'} style={{ minHeight: 44, padding: '0 16px' }} onClick={toggle}>
+          {on ? 'إيقاف' : 'تفعيل'}
+        </button>
+      </div>
+      {needsPermission && (
+        <div className="note amber" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ flex: 1 }}>اسمح لـ«مساعد نبيل» بالظهور فوق التطبيقات الأخرى، ثم ارجع إلى التطبيق.</span>
+          <button className="chip" style={{ minHeight: 40 }} onClick={() => void askOverlayPermission()}>منح الإذن</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function MoneyTrackingCard() {
   const toast = useToast();
   const data = useData();

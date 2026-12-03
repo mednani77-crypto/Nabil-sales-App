@@ -5,22 +5,22 @@ import { addCustomer } from '../db/repo';
 import { useData, type AppData } from '../hooks/useData';
 import { useMoneyTracking } from '../hooks/useMoneyTracking';
 import { fmtMoney } from '../domain/money';
-import { answerQuestion, buildRequest, draftSaved, planFrom, putDraft, type AssistantPlan, type LineDraft, type PlanContext } from '../lib/assistant';
+import { answerQuestion, buildRequest, planFrom, putDraft, type AssistantPlan, type LineDraft, type PlanContext } from '../lib/assistant';
+import { onBubbleLaunch } from '../lib/bubble';
 import { ASK_ERROR_TEXT, askAssistant } from '../lib/assistantApi';
 import { fmtDate, todayISO } from '../lib/dates';
 import { WALLET_LABEL } from '../lib/labels';
 import { recognize, saveSpeechLang, savedSpeechLang, SPEECH_ERROR_TEXT, SPEECH_LANGS, SpeechError, speechSupported, stopRecognizing } from '../lib/speech';
 import { Icon } from '../ui/Icon';
-import { TopBar, useToast } from '../ui/kit';
+import { Sheet, useToast } from '../ui/kit';
 
-/* Voice assistant: Nabil says what he did ("بعت لأحمد 3 كنتال رز آجل"), Claude proposes ONE
- * operation, the app checks it against its own data, and the normal form opens filled in for
- * him to review and save. Questions are answered from the app's own figures. */
+/* Voice assistant: a floating bubble on every screen (drag it anywhere; it can also float over
+ * other apps, see lib/bubble.ts). A tap opens the assistant and starts listening. Nabil says what
+ * he did ("بعت لأحمد 3 كنتال رز آجل"), Claude proposes ONE operation, the app checks it against its
+ * own data, and the normal form opens filled in for him to review and save. Questions are answered
+ * from the app's own figures. */
 
 type Phase = 'idle' | 'listening' | 'thinking';
-
-// Survives a trip to the form and back (in memory only).
-let session: { text: string; plan: AssistantPlan | null; draftId: string | null } = { text: '', plan: null, draftId: null };
 
 const KIND_LABEL: Record<AssistantPlan['kind'], string> = { sale: 'فاتورة بيع', collection: 'تحصيل من عميل', receive: 'استلام بضاعة', question: 'سؤال', unclear: 'غير واضح' };
 const FORM: Partial<Record<AssistantPlan['kind'], { path: string; label: string }>> = {
@@ -30,68 +30,159 @@ const FORM: Partial<Record<AssistantPlan['kind'], { path: string; label: string 
 };
 const PAY_LABEL = { cash: 'نقدي', credit: 'آجل', partial: 'جزئي' } as const;
 
-export function AssistantScreen() {
+const SIZE = 60;
+const POS_KEY = 'nabil.bubblePos';
+type BubblePos = { side: 'left' | 'right'; bottom: number };
+function loadPos(): BubblePos {
+  try {
+    const p = JSON.parse(localStorage.getItem(POS_KEY) ?? 'null') as BubblePos | null;
+    if (p && (p.side === 'left' || p.side === 'right') && typeof p.bottom === 'number') return p;
+  } catch {
+    /* default */
+  }
+  return { side: 'right', bottom: 96 };
+}
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+/** Floating bubble on every screen: tap to talk, drag to move (it sticks to the nearest side). */
+export function AssistantBubble() {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<BubblePos>(loadPos);
+  const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
+  const start = useRef<{ px: number; py: number; x: number; y: number; moved: boolean } | null>(null);
+  const last = useRef<{ x: number; y: number } | null>(null);
+  const dragged = useRef(false);
+
+  // Opened by a tap on the bubble that floats over other apps.
+  useEffect(() => onBubbleLaunch(() => setOpen(true)), []);
+
+  function down(e: React.PointerEvent<HTMLButtonElement>) {
+    const r = e.currentTarget.getBoundingClientRect();
+    start.current = { px: e.clientX, py: e.clientY, x: r.left, y: r.top, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  function move(e: React.PointerEvent<HTMLButtonElement>) {
+    const s = start.current;
+    if (!s) return;
+    const dx = e.clientX - s.px;
+    const dy = e.clientY - s.py;
+    if (!s.moved && Math.abs(dx) + Math.abs(dy) < 8) return;
+    s.moved = true;
+    last.current = { x: clamp(s.x + dx, 4, window.innerWidth - SIZE - 4), y: clamp(s.y + dy, 56, window.innerHeight - SIZE - 8) };
+    setDrag(last.current);
+  }
+  function up() {
+    const s = start.current;
+    start.current = null;
+    dragged.current = Boolean(s?.moved);
+    if (!s?.moved || !last.current) return;
+    const { x, y } = last.current;
+    const p: BubblePos = { side: x + SIZE / 2 < window.innerWidth / 2 ? 'left' : 'right', bottom: Math.round(window.innerHeight - y - SIZE) };
+    setPos(p);
+    setDrag(null);
+    try {
+      localStorage.setItem(POS_KEY, JSON.stringify(p));
+    } catch {
+      /* not remembered */
+    }
+  }
+
+  const bottom = clamp(pos.bottom, 16, Math.max(16, window.innerHeight - SIZE - 70));
+  const style: React.CSSProperties = drag ? { left: drag.x, top: drag.y } : { [pos.side]: 14, bottom: `calc(${bottom}px + var(--safe-bottom))` };
+  return (
+    <>
+      {!open && (
+        <button
+          className={`bubble${drag ? ' dragging' : ''}`}
+          style={style}
+          aria-label="المساعد الصوتي"
+          onPointerDown={down}
+          onPointerMove={move}
+          onPointerUp={up}
+          onPointerCancel={up}
+          onClick={() => {
+            if (dragged.current) dragged.current = false;
+            else setOpen(true);
+          }}
+        >
+          <Icon name="mic" style={{ width: 28, height: 28 }} />
+        </button>
+      )}
+      <Sheet open={open} onClose={() => setOpen(false)}>
+        <AssistantPanel onClose={() => setOpen(false)} />
+      </Sheet>
+    </>
+  );
+}
+
+/** Mounted each time the sheet opens: fresh state, and it starts listening at once. */
+function AssistantPanel({ onClose }: { onClose: () => void }) {
   const data = useData();
   const nav = useNavigate();
   const toast = useToast();
   const tracking = Boolean(useMoneyTracking());
   const [lang, setLang] = useState(savedSpeechLang);
   const [phase, setPhase] = useState<Phase>('idle');
-  const [text, setText] = useState(session.text);
+  const [text, setText] = useState('');
   const [interim, setInterim] = useState('');
-  const [plan, setPlan] = useState<AssistantPlan | null>(session.plan);
+  const [plan, setPlan] = useState<AssistantPlan | null>(null);
   const [error, setError] = useState('');
-  const [savedNote, setSavedNote] = useState(false);
   const alive = useRef(true);
+  const typing = useRef(false);
+  const canSpeak = speechSupported();
+  const dataRef = useRef(data);
+  dataRef.current = data;
 
-  // Back from a form that was saved: start fresh for the next operation.
   useEffect(() => {
-    if (session.draftId && draftSaved(session.draftId)) {
-      session = { text: '', plan: null, draftId: null };
-      setText('');
-      setPlan(null);
-      setSavedNote(true);
-    }
+    alive.current = true;
+    const t = canSpeak ? window.setTimeout(() => void mic(), 250) : 0;
     return () => {
       alive.current = false;
+      window.clearTimeout(t);
       void stopRecognizing();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => {
-    session = { ...session, text, plan };
-  }, [text, plan]);
 
-  const ctx = (): PlanContext => ({ items: data.itemsById, customers: data.customersById, ops: data.ops, today: todayISO() });
+  const ctx = (): PlanContext => ({ items: dataRef.current.itemsById, customers: dataRef.current.customersById, ops: dataRef.current.ops, today: todayISO() });
 
   async function understand(said: string) {
     const t = said.trim();
     if (!t) return;
+    if (phase === 'listening') {
+      typing.current = true;
+      void stopRecognizing();
+    }
     setError('');
     setPlan(null);
-    setSavedNote(false);
     setPhase('thinking');
-    const r = await askAssistant(buildRequest(t, todayISO(), data.items, data.customers));
+    const d = dataRef.current;
+    const r = await askAssistant(buildRequest(t, todayISO(), d.items, d.customers));
     if (!alive.current) return;
     setPhase('idle');
     if (!r.ok) return setError(ASK_ERROR_TEXT[r.error]);
     setPlan(planFrom(r.raw, ctx()));
   }
 
-  async function mic() {
+  async function mic(base = '') {
     if (phase === 'listening') return void stopRecognizing();
-    if (phase !== 'idle') return;
     setError('');
-    setSavedNote(false);
+    setPlan(null);
     setPhase('listening');
     setInterim('');
     try {
       const heard = await recognize(lang, setInterim);
       if (!alive.current) return;
       setInterim('');
+      // Nabil stopped listening himself to type: his typed text wins, and no error.
+      if (typing.current) {
+        typing.current = false;
+        return;
+      }
       setPhase('idle');
       if (!heard) return setError(SPEECH_ERROR_TEXT.failed);
-      // A pause can cut a sentence: a new recording continues the text already there.
-      const full = text.trim() && !plan ? `${text.trim()} ${heard}` : heard;
+      // A pause can cut a sentence: tapping the mic again continues the text already there.
+      const full = base ? `${base} ${heard}` : heard;
       setText(full);
       await understand(full);
     } catch (e) {
@@ -102,11 +193,11 @@ export function AssistantScreen() {
     }
   }
 
-  function reset() {
+  function again() {
     setText('');
     setPlan(null);
     setError('');
-    session = { text: '', plan: null, draftId: null };
+    if (canSpeak) void mic();
   }
 
   function open() {
@@ -114,7 +205,7 @@ export function AssistantScreen() {
     const f = FORM[plan.kind];
     if (!f) return;
     const id = putDraft(plan);
-    session = { ...session, draftId: id };
+    onClose();
     nav(`${f.path}?draft=${id}`);
   }
 
@@ -133,28 +224,28 @@ export function AssistantScreen() {
   const exUnit = data.items[0]?.units[0]?.name ?? 'كنتال';
   const exCust = data.customers.find((c) => !c.temp)?.name ?? 'أحمد';
   const examples = [`بعت لـ${exCust} 3 ${exUnit} ${exItem} آجل`, `سدد لي ${exCust} 5000`, `استلمت من المخزن 10 ${exUnit} ${exItem}`, `كم على ${exCust}؟`];
-  const canSpeak = speechSupported();
   const form = plan ? FORM[plan.kind] : undefined;
 
   return (
-    <div className="anim">
-      <TopBar title="المساعد" />
-      <div className="page" style={{ paddingTop: 4 }}>
+    <>
+      <div className="head" style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <h2 style={{ flex: 1 }}>المساعد</h2>
         {canSpeak && (
-          <div className="hs" role="radiogroup" aria-label="لغة الكلام">
+          <div className="hs" role="radiogroup" aria-label="لغة الكلام" style={{ flex: 'none', maxWidth: '72%' }}>
             {SPEECH_LANGS.map((l) => (
-              <button key={l.code} role="radio" aria-checked={lang === l.code} className={`chip${lang === l.code ? ' on' : ''}`} style={{ minHeight: 38, fontSize: 13 }} onClick={() => { setLang(l.code); saveSpeechLang(l.code); }}>
+              <button key={l.code} role="radio" aria-checked={lang === l.code} className={`chip${lang === l.code ? ' on' : ''}`} style={{ minHeight: 36, fontSize: 12.5, padding: '0 11px' }} onClick={() => { setLang(l.code); saveSpeechLang(l.code); }}>
                 {l.label}
               </button>
             ))}
           </div>
         )}
-
-        <div className="card pad" style={{ alignItems: 'center', gap: 12, paddingTop: 22 }}>
+      </div>
+      <div className="body" style={{ padding: '0 16px 12px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, paddingTop: 6 }}>
           {canSpeak ? (
             <>
-              <button className={`mic${phase === 'listening' ? ' on' : ''}`} aria-label={phase === 'listening' ? 'إيقاف الاستماع' : 'تكلّم'} disabled={phase === 'thinking'} onClick={mic}>
-                <Icon name={phase === 'listening' ? 'stop' : 'mic'} style={{ width: 40, height: 40 }} />
+              <button className={`mic${phase === 'listening' ? ' on' : ''}`} aria-label={phase === 'listening' ? 'إيقاف الاستماع' : 'تكلّم'} disabled={phase === 'thinking'} onClick={() => void mic(plan ? '' : text.trim())}>
+                <Icon name={phase === 'listening' ? 'stop' : 'mic'} style={{ width: 38, height: 38 }} />
               </button>
               <div style={{ fontWeight: 600, fontSize: 15 }}>{phase === 'listening' ? 'أستمع… تكلّم الآن' : phase === 'thinking' ? 'أفهم ما قلت…' : 'اضغط وقل ما فعلت'}</div>
               {phase === 'listening' && interim && <div className="sub" style={{ textAlign: 'center' }}>{interim}</div>}
@@ -162,20 +253,27 @@ export function AssistantScreen() {
           ) : (
             <div className="sub" style={{ textAlign: 'center' }}>اكتب ما فعلت وسأفهمه وأجهّز العملية لك.</div>
           )}
-          <label className="field" style={{ width: '100%' }}>
-            <span className="lbl">{canSpeak ? 'ما قلته (يمكنك تصحيحه أو الكتابة مباشرة)' : 'ما فعلت'}</span>
-            <textarea className="inp" rows={3} value={text} placeholder={examples[0]} onChange={(e) => { setText(e.target.value); setPlan(null); }} style={{ padding: '12px 14px', resize: 'none', lineHeight: 1.6 }} />
-          </label>
-          {!text && !plan && (
-            <div className="hs" style={{ width: '100%' }}>
-              {examples.map((x) => (
-                <button key={x} className="chip" style={{ fontSize: 13, minHeight: 38 }} onClick={() => setText(x)}>{x}</button>
-              ))}
-            </div>
-          )}
         </div>
-
-        {savedNote && <div className="note blue">سُجّلت العملية. قل العملية التالية.</div>}
+        <label className="field">
+          <span className="lbl">{canSpeak ? 'ما قلته (يمكنك تصحيحه أو الكتابة مباشرة)' : 'ما فعلت'}</span>
+          <textarea className="inp" rows={2} value={text} placeholder={examples[0]} onFocus={() => {
+              // Typing instead of talking: stop listening quietly.
+              if (phase === 'listening') {
+                typing.current = true;
+                setPhase('idle');
+                setInterim('');
+                void stopRecognizing();
+              }
+            }}
+            onChange={(e) => { setText(e.target.value); setPlan(null); }} style={{ padding: '12px 14px', resize: 'none', lineHeight: 1.6 }} />
+        </label>
+        {!text && !plan && phase === 'idle' && (
+          <div className="hs">
+            {examples.map((x) => (
+              <button key={x} className="chip" style={{ fontSize: 13, minHeight: 38 }} onClick={() => setText(x)}>{x}</button>
+            ))}
+          </div>
+        )}
         {phase === 'thinking' && (
           <div className="card pad" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <span className="spin" aria-hidden="true" />
@@ -184,31 +282,30 @@ export function AssistantScreen() {
         )}
         {error && <div className="note red" role="alert">{error}</div>}
         {plan && <PlanCard plan={plan} data={data} tracking={tracking} ctx={ctx()} onAddCustomer={addAsCustomer} />}
-        <div className="sub" style={{ padding: '0 4px', fontSize: 12 }}>المساعد لا يحفظ شيئًا بنفسه: يجهّز العملية وأنت تراجعها وتحفظها. يحتاج إنترنت.</div>
+        <div className="sub" style={{ fontSize: 12 }}>المساعد لا يحفظ شيئًا بنفسه: يجهّز العملية وأنت تراجعها وتحفظها. يحتاج إنترنت.</div>
       </div>
-
-      <div className="foot" style={{ display: 'flex', gap: 8 }}>
-        {plan && (form || plan.kind === 'question' || plan.kind === 'unclear') ? (
+      <div style={{ display: 'flex', gap: 8, padding: '10px 16px 14px', borderTop: '1px solid var(--line)' }}>
+        {plan ? (
           <>
             {form && (
-              <button className="btn btn-p" style={{ flex: 1, minHeight: 56 }} onClick={open}>
+              <button className="btn btn-p" style={{ flex: 1, minHeight: 54 }} onClick={open}>
                 <Icon name="edit" />
                 {form.label}
               </button>
             )}
-            <button className={`btn ${form ? 'btn-g' : 'btn-p'}`} style={{ flex: form ? 'none' : 1, minHeight: 56 }} onClick={reset}>
+            <button className={`btn ${form ? 'btn-g' : 'btn-p'}`} style={{ flex: form ? 'none' : 1, minHeight: 54 }} onClick={again}>
               <Icon name="mic" />
               {form ? 'من جديد' : 'سؤال أو عملية جديدة'}
             </button>
           </>
         ) : (
-          <button className="btn btn-p btn-block" style={{ minHeight: 56 }} disabled={!text.trim() || phase !== 'idle'} onClick={() => understand(text)}>
+          <button className="btn btn-p btn-block" style={{ minHeight: 54 }} disabled={!text.trim() || phase === 'thinking'} onClick={() => understand(text)}>
             <Icon name="check" />
             فهم وتجهيز العملية
           </button>
         )}
       </div>
-    </div>
+    </>
   );
 }
 

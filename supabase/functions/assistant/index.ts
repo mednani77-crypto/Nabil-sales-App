@@ -1,5 +1,5 @@
 // Voice assistant: turns what Nabil says (Arabic, often dialect) into ONE draft operation or a
-// question, by asking Claude to fill a fixed structure (the `interpret` tool).
+// question, by asking Claude for JSON in a fixed shape (structured outputs, see prompt.ts).
 //
 // Safety model: this function only interprets. It never writes to the database. The app checks
 // every id and number it returns and opens the normal form for Nabil to review before anything
@@ -67,7 +67,7 @@ Deno.serve(async (req) => {
 
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
-    headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    headers: { 'x-api-key': apiKey, 'anthropic-version': '2026-10-21', 'content-type': 'application/json' },
     body: JSON.stringify(buildRequest(cat, Deno.env.get('ASSISTANT_MODEL') ?? 'claude-sonnet-5-5')),
   });
 
@@ -77,8 +77,17 @@ Deno.serve(async (req) => {
     const error = res.status === 401 || res.status === 403 ? 'bad_key' : res.status === 429 || res.status === 529 ? 'busy' : res.status === 400 && /credit|billing/i.test(detail) ? 'no_credit' : 'failed';
     return reply(502, { error });
   }
-  const out = (await res.json()) as { content?: { type: string; name?: string; input?: unknown }[] };
-  const call = out.content?.find((b) => b.type === 'tool_use' && b.name === 'interpret');
-  if (!call?.input) return reply(502, { error: 'failed' });
-  return reply(200, { result: call.input });
+  const out = (await res.json()) as { stop_reason?: string; content?: { type: string; text?: string }[] };
+  const text = out.content?.find((b) => b.type === 'text')?.text;
+  let result: unknown = null;
+  try {
+    result = text ? JSON.parse(text) : null;
+  } catch {
+    result = null;
+  }
+  if (!result || typeof result !== 'object') {
+    console.error('no answer', out.stop_reason);
+    return reply(502, { error: 'failed' });
+  }
+  return reply(200, { result });
 });
