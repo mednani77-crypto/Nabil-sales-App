@@ -6,7 +6,7 @@ import { useData } from '../hooks/useData';
 import { balanceOf, stockByItem } from '../domain/balances';
 import { fmtMoney, parseBirr, toBirrInput } from '../domain/money';
 import { customerAccount, type OpLine, type Operation, type PayMode } from '../domain/types';
-import { todayISO } from '../lib/dates';
+import { fmtDate, todayISO } from '../lib/dates';
 import { Icon } from '../ui/Icon';
 import { TopBar, useToast } from '../ui/kit';
 import { addOrIncrement, LineEditor, linesTotalOf, toDraft, type LineState } from '../ui/LineEditor';
@@ -36,6 +36,21 @@ function EmptyLines() {
       <Icon name="box" style={{ width: 34, height: 34, color: '#8593a3' }} />
       <div style={{ fontWeight: 600 }}>لم تُضف أصنافًا بعد</div>
       <div className="sub">اختر من الأكثر استخدامًا بلمسة واحدة، أو ابحث عن أي صنف</div>
+    </div>
+  );
+}
+
+/** Date of the operation: today by default, any earlier day (e.g. entering older invoices). */
+export function DateRow({ date, setDate, label }: { date: string; setDate: (d: string) => void; label: string }) {
+  const today = todayISO();
+  return (
+    <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px 8px 8px' }}>
+      <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <span className="lbl">{label}</span>
+        <span className="num" style={{ fontSize: 13, fontWeight: 600, color: date !== today ? 'var(--amber-ink)' : undefined }}>{date === today ? 'اليوم' : `تاريخ سابق · ${fmtDate(date)}`}</span>
+      </span>
+      {date !== today && <button className="chip" style={{ minHeight: 40, fontSize: 13 }} onClick={() => setDate(today)}>اليوم</button>}
+      <input className="inp num" type="date" aria-label={label} value={date} max={today} onChange={(e) => e.target.value && setDate(e.target.value)} style={{ width: 160, minHeight: 44 }} />
     </div>
   );
 }
@@ -71,6 +86,7 @@ export function SaleScreen() {
   const [customerId, setCustomerId] = useState<string | null>(params.get('customer'));
   const [payMode, setPayMode] = useState<PayMode>(params.get('customer') ? 'credit' : 'cash');
   const [paidText, setPaidText] = useState('');
+  const [date, setDate] = useState(todayISO());
   const [picker, setPicker] = useState<'item' | 'customer' | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -78,6 +94,7 @@ export function SaleScreen() {
   useEffect(() => {
     if (!editing || filled.current) return;
     filled.current = true;
+    setDate(editing.date);
     setLines(toLineState(editing.lines));
     setCustomerId(editing.customerId);
     setPayMode(editing.payMode);
@@ -98,7 +115,7 @@ export function SaleScreen() {
     setBusy(true);
     try {
       const draft = { customerId, lines: toDraft(lines), payMode, paid: parseBirr(paidText) ?? 0, destination: null };
-      const r = editing ? await replaceSale(db, editing.id, draft) : await saveSale(db, draft, todayISO());
+      const r = editing ? await replaceSale(db, editing.id, draft, date) : await saveSale(db, draft, date);
       if (editing) toast(`عُدّلت الفاتورة ${r.op.docNo}`);
       nav(`/invoices/${r.op.id}${editing ? '' : '?done=1'}`, { replace: true });
     } catch (e) {
@@ -125,6 +142,7 @@ export function SaleScreen() {
 
         {lines.length === 0 && <EmptyLines />}
         <QuickAdd data={data} onAdd={add} />
+        <DateRow date={date} setDate={setDate} label="تاريخ الفاتورة" />
         <LineEditor lines={lines} setLines={setLines} data={view} checkStock />
         <button className="btn btn-g" style={{ border: '2px dashed var(--ink)', background: 'transparent' }} onClick={() => setPicker('item')}>
           <Icon name="search" />

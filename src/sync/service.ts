@@ -2,7 +2,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { db } from '../db/db';
-import { pendingCount, resetEverywhere, syncOnce } from './engine';
+import { activeProfile, setProfileEmail } from '../db/profiles';
+import { bindAccount, pendingCount, resetEverywhere, syncOnce } from './engine';
 import { supabase, supabaseTransport, syncConfigured } from './supabase';
 
 /* Runs sync in the background: on start, when the network comes back, when the app returns to
@@ -30,6 +31,11 @@ export async function syncNow(): Promise<void> {
   running = true;
   notify();
   try {
+    const bind = await bindAccount(db, { id: data.session.user.id, email: data.session.user.email });
+    if (!bind.ok) {
+      throw new Error(`هذا الحساب على الهاتف مرتبط بالبريد ${bind.boundEmail ?? 'الآخر'}. اخرج وادخل به، أو افتح حسابًا جديدًا في الإعدادات لهذا البريد.`);
+    }
+    setProfileEmail(activeProfile().id, data.session.user.email);
     const r = await syncOnce(db, supabaseTransport(sb, data.session.user.id), /android/i.test(navigator.userAgent) ? 'هاتف' : 'كمبيوتر');
     lastResult = { ok: true, message: `رُفعت ${r.pushedOps + r.pushedFiles} ونُزّلت ${r.pulledOps + r.pulledFiles + r.pulledMaster}`, at: new Date().toISOString() };
   } catch (e) {

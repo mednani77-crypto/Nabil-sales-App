@@ -151,13 +151,13 @@ async function voidForEdit(db: AppDB, device: Device, oldId: string, newOpId: st
   return { old: v.target, ops: [...ops, v] };
 }
 
-export async function replaceSale(db: AppDB, oldId: string, draft: SaleDraft) {
+export async function replaceSale(db: AppDB, oldId: string, draft: SaleDraft, date?: string) {
   const device = await getDevice(db);
   return db.transaction('rw', [db.operations, db.items, db.customers, db.meta], async () => {
     const id = newId();
     const { old, ops } = await voidForEdit(db, device, oldId, id);
     if (old.type !== 'sale') throw new DomainError(['هذه ليست فاتورة بيع']);
-    return storeSale(db, device, draft, ops, { id, date: old.date, docNo: old.docNo, createdAt: stamp() });
+    return storeSale(db, device, draft, ops, { id, date: date ?? old.date, docNo: old.docNo, createdAt: stamp() });
   });
 }
 
@@ -175,13 +175,13 @@ export async function replaceReceive(db: AppDB, oldId: string, lines: DraftLine[
   });
 }
 
-export async function replaceCollection(db: AppDB, oldId: string, draft: CollectionDraft) {
+export async function replaceCollection(db: AppDB, oldId: string, draft: CollectionDraft, date?: string) {
   const device = await getDevice(db);
   return db.transaction('rw', [db.operations], async () => {
     const id = newId();
     const { old } = await voidForEdit(db, device, oldId, id);
     if (old.type !== 'collection') throw new DomainError(['هذا ليس تحصيلًا']);
-    const op = unwrap(buildCollection(draft, { id, date: old.date, createdAt: stamp(), deviceId: device.id }));
+    const op = unwrap(buildCollection(draft, { id, date: date ?? old.date, createdAt: stamp(), deviceId: device.id }));
     await db.operations.add(op);
     return op;
   });

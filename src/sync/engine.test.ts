@@ -1,10 +1,10 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { AppDB } from '../db/db';
-import { addCustomer, addItem, saveReceive, saveSale } from '../db/repo';
+import { addCustomer, addItem, resetAll, saveReceive, saveSale } from '../db/repo';
 import { balanceOf, companySummary, stockByItem } from '../domain/balances';
 import type { Operation } from '../domain/types';
-import { resetEverywhere, syncOnce, pendingCount, type MasterRow, type MasterTable, type RemoteAttachment, type RemoteMaster, type RemoteOp, type Transport } from './engine';
+import { bindAccount, resetEverywhere, syncOnce, pendingCount, type MasterRow, type MasterTable, type RemoteAttachment, type RemoteMaster, type RemoteOp, type Transport } from './engine';
 
 /** In-memory stand-in for Supabase with the same semantics as the SQL schema. */
 class FakeServer {
@@ -198,5 +198,27 @@ describe('sync between two devices', () => {
     expect(server.ops).toHaveLength(1);
     await syncOnce(old, server.transport());
     expect(stockByItem(await old.operations.toArray()).get(oil.id)).toBe(4);
+  });
+
+  it('a phone profile stays tied to one cloud account, so two accounts never mix', async () => {
+    const server = new FakeServer();
+    const book = new AppDB(`sync-bind-${++n}`);
+    expect(await bindAccount(book, { id: 'u1', email: 'a@x.com' })).toEqual({ ok: true });
+    await addItem(book, { name: 'رز', units: [{ name: 'كنتال', factor: 1, lastPrice: b(18000) }] });
+    await syncOnce(book, server.transport());
+    expect(await bindAccount(book, { id: 'u1', email: 'a@x.com' })).toEqual({ ok: true });
+    // Another email on the same profile, while it holds data: refused.
+    expect(await bindAccount(book, { id: 'u2', email: 'b@x.com' })).toEqual({ ok: false, boundEmail: 'a@x.com' });
+
+    // An empty profile may move to the other account, and starts its sync from scratch.
+    const empty = new AppDB(`sync-bind-e-${n}`);
+    await bindAccount(empty, { id: 'u1' });
+    await syncOnce(empty, server.transport());
+    await resetAll(empty);
+    await empty.meta.put({ key: 'sync:user', value: { id: 'u1', email: 'a@x.com' } });
+    await empty.meta.put({ key: 'sync:lastAt', value: '2026-12-01T00:00:00Z' });
+    expect(await bindAccount(empty, { id: 'u2', email: 'b@x.com' })).toEqual({ ok: true });
+    expect(await empty.meta.get('sync:lastAt')).toBeUndefined();
+    expect((await empty.meta.get('sync:user'))?.value).toEqual({ id: 'u2', email: 'b@x.com' });
   });
 });

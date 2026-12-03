@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type { Customer, Item, Operation } from '../domain/types';
+import { activeProfile, dbNameFor } from './profiles';
 
 export interface MetaRow {
   key: string;
@@ -39,4 +40,5 @@ export class AppDB extends Dexie {
   }
 }
 
-export const db = new AppDB();
+/** The open profile's database (each account on the phone has its own). */
+export const db = new AppDB(dbNameFor(activeProfile().id));

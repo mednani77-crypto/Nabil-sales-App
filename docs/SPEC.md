@@ -134,6 +134,7 @@ The temporary customer can be renamed later; its id never changes.
 | 6 | Statements PDF in 5 languages (ar/en/so/am/om; browser renders the pages, `html-to-image` → `jspdf`, so Arabic and Ethiopic shape correctly), `/reports` screen with period picker, 7 report tables and one-file Excel export (`xlsx`, lazy-loaded). Share sheet on Android via Capacitor Filesystem+Share. so/am/om wording needs a native-speaker review | done |
 | 7 | Two-week parallel run with Nabil's paper notebook | in progress |
 | 7a | Nabil's simplification (Dec 2026): money from customers pays the company; wallets, payments to the company and notices removed; delete/edit anything; edit customers and items | done |
+| 7b | Several accounts on one phone (separate local database + sign-in per profile; a profile stays tied to one cloud account), date on new sales and collections | in review |
 
 ## 10. Definition of done for every phase
 

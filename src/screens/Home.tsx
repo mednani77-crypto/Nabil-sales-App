@@ -1,3 +1,4 @@
+import { activeProfile, listProfiles, MAIN_ID } from '../db/profiles';
 import { Link } from 'react-router-dom';
 import { useData } from '../hooks/useData';
 import { allPostings, liveOps, salesOn, voidedIds } from '../domain/balances';
@@ -61,6 +62,7 @@ export function HomeScreen() {
           <div className="sub">{fmtLongDate(today)}</div>
           <div className="h" style={{ fontSize: 19, fontWeight: 700 }}>أهلًا يا نبيل</div>
         </div>
+        <ProfileChip />
         <Link className="icbtn" to="/settings" aria-label="الإعدادات">
           <Icon name="settings" />
         </Link>
@@ -221,16 +223,35 @@ function CoverageBar({ parts }: { parts: [number, string, string][] }) {
   );
 }
 
+/** Which account is open — shown only when the phone holds more than one. */
+function ProfileChip() {
+  if (listProfiles().length < 2) return null;
+  const p = activeProfile();
+  return (
+    <Link to="/settings" className="pill" style={{ background: p.id === MAIN_ID ? 'var(--teal-soft)' : 'var(--amber-soft)', color: p.id === MAIN_ID ? 'var(--teal-ink)' : 'var(--amber-ink)', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textDecoration: 'none' }}>
+      {p.name}
+    </Link>
+  );
+}
+
 function Welcome() {
+  const multi = listProfiles().length > 1;
   return (
     <div className="page anim" style={{ paddingTop: 40, gap: 18 }}>
+      {multi && (
+        <div className="note amber" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ flex: 1 }}>أنت في حساب «{activeProfile().name}» وهو فارغ. سجّل الدخول من الإعدادات لتنزيل بياناته، أو ابدأ بالإدخال.</span>
+          <Link className="chip" to="/settings">الإعدادات</Link>
+        </div>
+      )}
       <div className="h" style={{ width: 72, height: 72, borderRadius: 24, background: 'var(--ink)', color: 'var(--amber)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32, fontWeight: 800 }}>ن</div>
       <div>
         <h1 className="title" style={{ fontSize: 26 }}>مساعدك على الطريق</h1>
         <p className="sub" style={{ fontSize: 15, lineHeight: 1.7 }}>ابدأ بإضافة أصنافك من شاشة الشاحنة، أو جرّب التطبيق ببيانات تجريبية جاهزة.</p>
       </div>
       <Link className="btn btn-p" to="/truck">إضافة الأصناف</Link>
-      <Link className="btn btn-g" to="/settings">تحميل بيانات تجريبية</Link>
+      <Link className="btn btn-g" to="/opening">الأرصدة الافتتاحية</Link>
+      <Link className="btn btn-g" to="/settings">{multi ? 'الحسابات وتسجيل الدخول' : 'تحميل بيانات تجريبية'}</Link>
     </div>
   );
 }

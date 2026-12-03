@@ -13,7 +13,7 @@ import { GoodsFields, ModeSwitch, useGoodsAmount } from '../ui/GoodsAmount';
 import { Icon } from '../ui/Icon';
 import { TopBar, useToast } from '../ui/kit';
 import { CustomerPicker } from '../ui/pickers';
-import { fmtBalance } from './LineForms';
+import { DateRow, fmtBalance } from './LineForms';
 
 function AmountField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
@@ -39,6 +39,7 @@ export function CollectScreen() {
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const today = todayISO();
+  const [date, setDate] = useState(today);
 
   const customer = customerId ? data.customersById.get(customerId) : undefined;
   const who = useMemo(() => (customerId ? { customerId } : null), [customerId]);
@@ -52,6 +53,7 @@ export function CollectScreen() {
     if (!editing || filled.current) return;
     filled.current = true;
     setCustomerId(editing.customerId);
+    setDate(editing.date);
     setInvoiceOpId(editing.invoiceOpId ?? '');
     if (editing.goods) {
       gs.setMode('goods', false);
@@ -77,10 +79,10 @@ export function CollectScreen() {
     try {
       const draft = { customerId, amount: amt, destination: null, invoiceOpId: invoiceOpId || undefined, goods: byGoods ? gs.goods : undefined };
       if (editing) {
-        await replaceCollection(db, editing.id, draft);
+        await replaceCollection(db, editing.id, draft, date);
         toast('عُدّل التحصيل');
       } else {
-        await saveCollection(db, draft, today);
+        await saveCollection(db, draft, date);
         toast(`تم التحصيل · انخفض دينك للشركة ${fmtMoney(amt)} بر`);
       }
       nav(-1);
@@ -104,6 +106,7 @@ export function CollectScreen() {
           <span style={{ fontSize: 13, color: 'var(--blue)', fontWeight: 600 }}>{customer ? 'تغيير' : 'اختيار'}</span>
         </button>
 
+        <DateRow date={date} setDate={setDate} label="تاريخ التحصيل" />
         <div className="card pad" style={{ gap: 12 }}>
           <ModeSwitch mode={gs.mode} setMode={(m) => gs.setMode(m)} />
           {byGoods ? (
