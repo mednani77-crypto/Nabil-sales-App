@@ -44,7 +44,11 @@ export function liveOps(ops: Operation[]): Operation[] {
 }
 
 export function allPostings(ops: Operation[]): Posting[] {
-  return sortOps(liveOps(ops)).flatMap(postingsOf);
+  // Money-tracking payments to the company stay "unconfirmed" until the company confirms them.
+  const status = noticeStatuses(ops);
+  return sortOps(liveOps(ops))
+    .flatMap(postingsOf)
+    .map((p) => (p.unconfirmed && status.get(p.opId) === 'confirmed' ? { ...p, unconfirmed: false } : p));
 }
 
 export function balances(ops: Operation[]): Map<AccountKey, Santim> {
@@ -58,7 +62,7 @@ export function balanceOf(ops: Operation[], account: AccountKey): Santim {
 }
 
 export interface CompanySummary {
-  /** Positive = Nabil owes the company. (`unconfirmed` is legacy and always 0 now.) */
+  /** Positive = Nabil owes the company. Includes unconfirmed payments (money tracking only). */
   balance: Santim;
   unconfirmed: Santim;
 }

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { db } from '../db/db';
 import { deleteCustomer, DomainError, renameCustomer, updateCustomer } from '../db/repo';
+import { useMoneyTracking } from '../hooks/useMoneyTracking';
 import { useData } from '../hooks/useData';
 import { allPostings, ledger } from '../domain/balances';
 import { customerActivity } from '../domain/moneyOps';
@@ -107,7 +108,10 @@ export function LedgerTable({ data, account }: { data: AppData; account: Account
         <Link key={i} to={`/op/${r.posting.opId}`} className="ledger-row" style={{ color: 'var(--ink)', textDecoration: 'none' }}>
           <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
             <span>{describePosting(r.posting, byId.get(r.posting.opId), data.customersById)}</span>
-            <span className="num sub" style={{ fontSize: 11 }}>{fmtDate(r.posting.date)}</span>
+            <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <span className="num sub" style={{ fontSize: 11 }}>{fmtDate(r.posting.date)}</span>
+              {r.posting.unconfirmed && <span className="pill amber" style={{ fontSize: 10.5, padding: '2px 7px' }}>غير مؤكد</span>}
+            </span>
           </span>
           <span className="num n" style={{ color: 'var(--red)' }}>{r.posting.debit ? fmtMoney(r.posting.debit) : ''}</span>
           <span className="num n" style={{ color: 'var(--teal-ink)' }}>{r.posting.credit ? fmtMoney(r.posting.credit) : ''}</span>
@@ -257,15 +261,17 @@ function CustomerEditSheet({ open, onClose, customer, balance }: { open: boolean
 
 export function CompanyScreen() {
   const data = useData();
+  const trackingSetting = useMoneyTracking();
   let taken = 0;
   let paid = 0;
   let returned = 0;
   for (const p of allPostings(data.ops)) {
     if (p.account !== 'company') continue;
     taken += p.debit;
-    if (p.opType === 'sale' || p.opType === 'collection') paid += p.credit;
+    if (p.opType === 'sale' || p.opType === 'collection' || p.opType === 'companyPayment') paid += p.credit;
     else returned += p.credit;
   }
+  const tracking = Boolean(trackingSetting);
   return (
     <div className="anim">
       <TopBar title="حسابي مع الشركة" />
@@ -279,15 +285,24 @@ export function CompanyScreen() {
               <div className="num" style={{ fontWeight: 700 }}>{fmtMoney(taken)}</div>
             </div>
             <div style={{ background: 'rgba(10,124,110,.22)', borderRadius: 14, padding: '10px 12px' }}>
-              <div style={{ fontSize: 12, color: '#9fe3d6' }}>ما استلمته من العملاء</div>
+              <div style={{ fontSize: 12, color: '#9fe3d6' }}>{tracking ? 'ما سُدّد للشركة' : 'ما استلمته من العملاء'}</div>
               <div className="num" style={{ fontWeight: 700, color: '#c9f1e9' }}>{fmtMoney(paid)}</div>
             </div>
           </div>
         </div>
+        {data.company.unconfirmed > 0 && (
+          <div className="note amber num" style={{ fontSize: 13 }}>منها سدادات غير مؤكدة من الشركة بعد: <b>{fmtMoney(data.company.unconfirmed)}</b> بر</div>
+        )}
         <div className="note blue" style={{ fontSize: 13 }}>
-          كل مبلغ تستلمه من العملاء (بيع نقدي أو تحصيل) يُخصم مباشرة من دينك للشركة.
+          {tracking ? 'تتبع المال مُفعّل: المبالغ تبقى في محافظك، وينخفض الدين عند تسجيل «سداد للشركة».' : 'كل مبلغ تستلمه من العملاء (بيع نقدي أو تحصيل) يُخصم مباشرة من دينك للشركة.'}
           {returned > 0 && <> وخُصم أيضًا <b className="num">{fmtMoney(returned)}</b> بر مرتجعات قبلتها الشركة أو رصيد افتتاحي لصالحك.</>}
         </div>
+        {tracking && (
+          <div className="grid2" style={{ gap: 8 }}>
+            <Link className="btn btn-p" to="/pay">سداد جديد</Link>
+            <Link className="btn btn-g" to="/notices"><Icon name="chat" small />الإشعارات</Link>
+          </div>
+        )}
         <div className="grid2" style={{ gap: 8 }}>
           <Link className="btn btn-g" to="/receive">استلام بضاعة</Link>
           <Link className="btn btn-g" to="/reports?acct=company"><Icon name="file" small />كشف PDF</Link>

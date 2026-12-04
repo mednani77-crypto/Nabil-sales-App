@@ -5,8 +5,12 @@ import { DomainError, replaceReceive, replaceSale, saveReceive, saveSale } from 
 import { useData } from '../hooks/useData';
 import { balanceOf, stockByItem } from '../domain/balances';
 import { fmtMoney, parseBirr, toBirrInput } from '../domain/money';
-import { customerAccount, type OpLine, type Operation, type PayMode } from '../domain/types';
+import { customerAccount, type CompanyBank, type OpLine, type Operation, type PayMode } from '../domain/types';
+import { useMoneyTracking } from '../hooks/useMoneyTracking';
+import { fromDestination, MethodPicker, toDestination, type Method } from './MoneyTracking';
 import { fmtDate, todayISO } from '../lib/dates';
+import { getDraft, markDraftSaved, type LineDraft } from '../lib/assistant';
+import { FromAssistant } from '../ui/FromAssistant';
 import { Icon } from '../ui/Icon';
 import { TopBar, useToast } from '../ui/kit';
 import { addOrIncrement, LineEditor, linesTotalOf, toDraft, type LineState } from '../ui/LineEditor';
@@ -60,6 +64,11 @@ function toLineState(lines: OpLine[]): LineState[] {
   return lines.map((l, i) => ({ key: `e${i}-${l.itemId}`, itemId: l.itemId, unitName: l.unitName, qty: String(l.qty), price: toBirrInput(l.unitPrice) }));
 }
 
+/** Lines proposed by the voice assistant, as editable form lines. */
+export function draftLines(lines: LineDraft[]): LineState[] {
+  return lines.map((l, i) => ({ key: `a${i}-${l.itemId}`, itemId: l.itemId, unitName: l.unitName, qty: String(l.qty), price: toBirrInput(l.unitPrice) }));
+}
+
 /** The operation being edited (?edit=<id>), and the app data as it would be without it,
  *  so stock and balances shown in the form are right while correcting it. */
 function useEditing<T extends Operation['type']>(data: ReturnType<typeof useData>, type: T) {
@@ -82,6 +91,13 @@ export function SaleScreen() {
   const toast = useToast();
   const [params] = useSearchParams();
   const { op: editing, view } = useEditing(data, 'sale');
+  const draftId = params.get('draft');
+  const [draft] = useState(() => (editing ? undefined : getDraft(draftId, 'sale')));
+  const trackingSetting = useMoneyTracking();
+  // An edit keeps the way the original was counted; a new sale follows the setting.
+  const track = editing ? Boolean(editing.track) : Boolean(trackingSetting);
+  const [method, setMethod] = useState<Method>('cash');
+  const [bank, setBank] = useState<CompanyBank>('cbe');
   const [lines, setLines] = useState<LineState[]>([]);
   const [customerId, setCustomerId] = useState<string | null>(params.get('customer'));
   const [payMode, setPayMode] = useState<PayMode>(params.get('customer') ? 'credit' : 'cash');
@@ -98,8 +114,25 @@ export function SaleScreen() {
     setLines(toLineState(editing.lines));
     setCustomerId(editing.customerId);
     setPayMode(editing.payMode);
+    const d = fromDestination(editing.destination);
+    setMethod(d.method);
+    setBank(d.bank);
     if (editing.payMode === 'partial') setPaidText(toBirrInput(editing.paid));
   }, [editing]);
+
+  // Opened from the voice assistant: fill once with what it understood.
+  const drafted = useRef(false);
+  useEffect(() => {
+    if (!draft || drafted.current) return;
+    drafted.current = true;
+    setDate(draft.date);
+    setLines(draftLines(draft.lines));
+    setCustomerId(draft.customerId);
+    setPayMode(draft.payMode);
+    if (draft.payMode === 'partial' && draft.paid) setPaidText(toBirrInput(draft.paid));
+    if (draft.method) setMethod(draft.method);
+    if (draft.bank) setBank(draft.bank);
+  }, [draft]);
 
   const customer = customerId ? data.customersById.get(customerId) : undefined;
   const total = linesTotalOf(lines);
@@ -114,8 +147,9 @@ export function SaleScreen() {
   async function save() {
     setBusy(true);
     try {
-      const draft = { customerId, lines: toDraft(lines), payMode, paid: parseBirr(paidText) ?? 0, destination: null };
-      const r = editing ? await replaceSale(db, editing.id, draft, date) : await saveSale(db, draft, date);
+      const sd = { customerId, lines: toDraft(lines), payMode, paid: parseBirr(paidText) ?? 0, destination: track ? toDestination(method, bank) : null, track };
+      const r = editing ? await replaceSale(db, editing.id, sd, date) : await saveSale(db, sd, date);
+      if (draft) markDraftSaved(draftId);
       if (editing) toast(`عُدّلت الفاتورة ${r.op.docNo}`);
       nav(`/invoices/${r.op.id}${editing ? '' : '?done=1'}`, { replace: true });
     } catch (e) {
@@ -129,6 +163,7 @@ export function SaleScreen() {
     <div className="anim">
       <TopBar title={editing ? `تعديل الفاتورة ${editing.docNo}` : 'فاتورة بيع جديدة'} />
       <div className="page" style={{ paddingTop: 4 }}>
+        {draft && <FromAssistant missingCustomer={!customerId ? draft.customerName : undefined} />}
         <button className="card" onClick={() => setPicker('customer')} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', textAlign: 'right', cursor: 'pointer', minHeight: 64 }}>
           <span className="avatar"><Icon name="user" /></span>
           <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -167,6 +202,13 @@ export function SaleScreen() {
               <input className="inp num" inputMode="decimal" placeholder="0" value={paidText} onChange={(e) => setPaidText(e.target.value)} />
             </label>
           )}
+          {track && paid > 0 && (
+            <>
+              <span className="lbl">أين وصل المبلغ المدفوع؟</span>
+              <MethodPicker compact method={method} setMethod={setMethod} bank={bank} setBank={setBank} />
+              {method === 'company' && <div className="note blue">يُسجَّل تلقائيًا كسداد للشركة مرة واحدة فقط، ويُتابع كإشعار حتى تؤكده الشركة.</div>}
+            </>
+          )}
           <div className="grid2" style={{ gap: 8 }}>
             <div style={{ background: 'var(--teal-soft)', borderRadius: 14, padding: '10px 12px' }}>
               <div style={{ fontSize: 12, color: 'var(--teal-ink)' }}>المدفوع</div>
@@ -186,7 +228,7 @@ export function SaleScreen() {
                   : `${customer.name} دفع كامل المبلغ الآن — لن يبقى عليه شيء من هذه الفاتورة`}
             </div>
           )}
-          {paid > 0 && <div className="sub" style={{ fontSize: 12.5 }}>المبلغ المدفوع يُخصم مباشرة من دينك للشركة.</div>}
+          {paid > 0 && !track && <div className="sub" style={{ fontSize: 12.5 }}>المبلغ المدفوع يُخصم مباشرة من دينك للشركة.</div>}
           {!customer && rem > 0 && (
             <div className="note amber">بيع آجل دون اسم: سيُنشأ دين مؤقت مستقل برقم خاص، يمكنك تسمية صاحبه لاحقًا.</div>
           )}
@@ -215,8 +257,11 @@ export function ReceiveScreen() {
   const nav = useNavigate();
   const toast = useToast();
   const { op: editing } = useEditing(data, 'receive');
-  const [lines, setLines] = useState<LineState[]>([]);
-  const [date, setDate] = useState(todayISO());
+  const [params] = useSearchParams();
+  const draftId = params.get('draft');
+  const [draft] = useState(() => (editing ? undefined : getDraft(draftId, 'receive')));
+  const [lines, setLines] = useState<LineState[]>(() => (draft ? draftLines(draft.lines) : []));
+  const [date, setDate] = useState(() => draft?.date ?? todayISO());
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const total = linesTotalOf(lines);
@@ -238,6 +283,7 @@ export function ReceiveScreen() {
         nav(-1);
       } else {
         const op = await saveReceive(db, toDraft(lines), date);
+        if (draft) markDraftSaved(draftId);
         toast(`تم الاستلام ${op.docNo}: +${fmtMoney(total)} بر على حسابك مع الشركة`);
         nav('/truck', { replace: true });
       }
@@ -252,6 +298,7 @@ export function ReceiveScreen() {
     <div className="anim">
       <TopBar title={editing ? `تعديل الاستلام ${editing.docNo}` : 'استلام بضاعة من الشركة'} />
       <div className="page" style={{ paddingTop: 4 }}>
+        {draft && <FromAssistant />}
         <div className="card pad">
           <label className="field">
             <span className="lbl">تاريخ الاستلام</span>
