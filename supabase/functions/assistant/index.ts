@@ -1,5 +1,5 @@
 // Voice assistant: turns what Nabil says (Arabic, often dialect) into ONE draft operation or a
-// question, by asking Claude for JSON in a fixed shape (structured outputs, see prompt.ts).
+// question, by asking Claude for JSON in a fixed shape (see prompt.ts).
 //
 // Safety model: this function only interprets. It never writes to the database. The app checks
 // every id and number it returns and opens the normal form for Nabil to review before anything
@@ -9,7 +9,7 @@
 // (public.assistant_bump, migration 0003) limits what one account can spend.
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { buildRequest, readCatalog } from './prompt.ts';
+import { buildRequest, parseAnswer, readCatalog } from './prompt.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -65,11 +65,18 @@ Deno.serve(async (req) => {
   if (bump.error) console.error('assistant_bump', bump.error.message);
   else if (bump.data === false) return reply(429, { error: 'daily_limit' });
 
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': apiKey, 'anthropic-version': '2026-10-21', 'content-type': 'application/json' },
-    body: JSON.stringify(buildRequest(cat, Deno.env.get('ASSISTANT_MODEL') ?? 'claude-sonnet-5-5')),
-  });
+  let res: Response;
+  try {
+    res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': apiKey, 'anthropic-version': '2026-10-21', 'content-type': 'application/json' },
+      body: JSON.stringify(buildRequest(cat, Deno.env.get('ASSISTANT_MODEL') ?? 'claude-sonnet-5-5')),
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (e) {
+    console.error('anthropic unreachable', String(e));
+    return reply(504, { error: 'timeout' });
+  }
 
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
@@ -79,14 +86,9 @@ Deno.serve(async (req) => {
   }
   const out = (await res.json()) as { stop_reason?: string; content?: { type: string; text?: string }[] };
   const text = out.content?.find((b) => b.type === 'text')?.text;
-  let result: unknown = null;
-  try {
-    result = text ? JSON.parse(text) : null;
-  } catch {
-    result = null;
-  }
-  if (!result || typeof result !== 'object') {
-    console.error('no answer', out.stop_reason);
+  const result = parseAnswer(text);
+  if (!result) {
+    console.error('no answer', out.stop_reason, (text ?? '').slice(0, 200));
     return reply(502, { error: 'failed' });
   }
   return reply(200, { result });

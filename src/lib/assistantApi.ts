@@ -4,7 +4,7 @@ import type { AssistantRequest, RawInterpretation } from './assistant';
 
 /* Calls the `assistant` edge function (which holds the Claude key) as the signed-in user. */
 
-export type AskError = 'offline' | 'signin' | 'no_key' | 'bad_key' | 'no_credit' | 'busy' | 'daily_limit' | 'too_long' | 'failed';
+export type AskError = 'offline' | 'signin' | 'no_key' | 'bad_key' | 'no_credit' | 'busy' | 'timeout' | 'daily_limit' | 'too_long' | 'failed';
 
 export const ASK_ERROR_TEXT: Record<AskError, string> = {
   offline: 'المساعد يحتاج إنترنت. يمكنك التسجيل يدويًا الآن.',
@@ -13,6 +13,7 @@ export const ASK_ERROR_TEXT: Record<AskError, string> = {
   bad_key: 'مفتاح Claude في الخادم غير صالح. أخبر محمد.',
   no_credit: 'رصيد Claude انتهى. أخبر محمد.',
   busy: 'الخدمة مشغولة الآن. حاول بعد دقيقة.',
+  timeout: 'تأخر الرد كثيرًا. تحقق من الإنترنت وحاول مرة أخرى.',
   daily_limit: 'وصلت للحد اليومي للمساعد. يعود غدًا.',
   too_long: 'الكلام طويل جدًا. قل عملية واحدة في كل مرة.',
   failed: 'تعذّر فهم الطلب الآن. حاول مرة أخرى.',
@@ -25,7 +26,8 @@ export async function askAssistant(req: AssistantRequest): Promise<{ ok: true; r
   const { data: s } = await sb.auth.getSession();
   if (!s.session) return { ok: false, error: 'signin' };
   try {
-    const { data, error } = await sb.functions.invoke('assistant', { body: req });
+    // Never leave Nabil waiting forever.
+    const { data, error } = await sb.functions.invoke('assistant', { body: req, timeout: 45_000 });
     if (error) {
       if (error instanceof FunctionsHttpError) {
         const status = (error.context as Response).status;
@@ -35,11 +37,12 @@ export async function askAssistant(req: AssistantRequest): Promise<{ ok: true; r
         if (status === 401) return { ok: false, error: 'signin' };
         return { ok: false, error: 'failed' };
       }
-      return { ok: false, error: navigator.onLine === false ? 'offline' : 'failed' };
+      if (navigator.onLine === false) return { ok: false, error: 'offline' };
+      return { ok: false, error: /abort|timeout/i.test(`${error.name} ${error.message}`) ? 'timeout' : 'failed' };
     }
     const raw = (data as { result?: RawInterpretation } | null)?.result;
     return raw && typeof raw === 'object' ? { ok: true, raw } : { ok: false, error: 'failed' };
-  } catch {
-    return { ok: false, error: 'failed' };
+  } catch (e) {
+    return { ok: false, error: /abort|timeout/i.test(String((e as Error)?.name) + String((e as Error)?.message)) ? 'timeout' : 'failed' };
   }
 }

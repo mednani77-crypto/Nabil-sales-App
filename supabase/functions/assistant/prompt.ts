@@ -1,5 +1,8 @@
-// What the assistant asks Claude: the instructions, the answer's shape (a JSON schema enforced
-// with structured outputs) and the request body. Kept apart from the server code.
+// What the assistant asks Claude: the instructions, the answer's shape (a JSON schema given in the
+// instructions) and the request body. Kept apart from the server code.
+//
+// Not "structured outputs": the API rejects this schema as too complex to compile (and compiling
+// is slow), so Claude is asked for plain JSON; the app checks every field anyway.
 
 export const MAX_TEXT = 3000;
 const MAX_ITEMS = 400;
@@ -9,10 +12,10 @@ const MAX_LIST = 60;
 export const SYSTEM = `You help Nabil, a truck sales rep for the food company SYSCO in Dire Dawa, Ethiopia,
 with his bookkeeping app. He speaks (or types) in Arabic, often Yemeni or Gulf dialect, sometimes
 with Amharic or Somali words, and sometimes fully in Amharic, Somali or English. Speech recognition
-may garble words. Turn what he said into exactly ONE thing, answered as the JSON object described by
-the schema. Money is Ethiopian birr. Never invent anything he did not say. Always write summary in
-Arabic. If he describes several operations, take the first one and say in summary that the others
-must be said one at a time.
+may garble words. Turn what he said into exactly ONE thing. Reply with ONLY one JSON object that
+follows the answer schema at the end — no other text, no code fences. Money is Ethiopian birr.
+Never invent anything he did not say. Always write summary in Arabic. If he describes several
+operations, take the first one and say in summary that the others must be said one at a time.
 
 How his money works: he takes goods from the company (he owes the company their value) and sells them
 to shops (customers), in cash or on credit. "Money tracking" may be on or off (given below).
@@ -97,9 +100,7 @@ summary: one short Arabic sentence that restates what you understood with the nu
 const LINE = { type: 'object', properties: { itemId: { type: 'string' }, unitName: { type: 'string' }, qty: { type: 'number', description: 'quantity in unitName' }, unitPrice: { type: 'number', description: 'birr per unit if he said a price, else 0' } }, required: ['itemId', 'unitName', 'qty', 'unitPrice'], additionalProperties: false };
 const WALLET = { type: 'string', enum: ['cash', 'cbe', 'ebirr'] };
 
-/** The answer's shape. Structured outputs guarantee valid JSON in this shape (every object needs
- *  additionalProperties: false). The API allows at most 24 optional fields in all, so the common
- *  ones are required and come back empty when they do not apply. */
+/** The answer's shape (JSON Schema), given to Claude in the instructions. */
 export const ANSWER_SCHEMA = {
   type: 'object',
   properties: {
@@ -188,15 +189,21 @@ export function catalogText(c: Catalog): string {
   ].join('\n\n');
 }
 
+/** Instructions plus the answer schema; the same for every request, so it is cached. */
+export const INSTRUCTIONS = `${SYSTEM}
+
+Answer schema (JSON Schema):
+${JSON.stringify(ANSWER_SCHEMA)}`;
+
 /** The Messages API request for one utterance (API version 2026-10-21). No up-front thinking
- *  (`between_tools`) keeps the answer quick; structured outputs keep it in the schema's shape. */
+ *  (`between_tools`) and low effort keep the answer quick. */
 export function buildRequest(cat: Catalog, model: string) {
   return {
     model,
-    max_tokens: 2048,
+    max_tokens: 1500,
     thinking: { type: 'between_tools' },
-    output_config: { effort: 'medium', format: { type: 'json_schema', schema: ANSWER_SCHEMA } },
-    system: SYSTEM,
+    output_config: { effort: 'low' },
+    system: [{ type: 'text', text: INSTRUCTIONS, cache_control: { type: 'ephemeral' } }],
     messages: [
       {
         role: 'user',
@@ -207,4 +214,18 @@ export function buildRequest(cat: Catalog, model: string) {
       },
     ],
   };
+}
+
+/** The JSON object in Claude's reply (tolerates stray text or code fences around it). */
+export function parseAnswer(text: string | undefined): Record<string, unknown> | null {
+  if (!text) return null;
+  const a = text.indexOf('{');
+  const b = text.lastIndexOf('}');
+  if (a < 0 || b <= a) return null;
+  try {
+    const v = JSON.parse(text.slice(a, b + 1));
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 }

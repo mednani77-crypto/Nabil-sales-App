@@ -118,8 +118,9 @@ The temporary customer can be renamed later; its id never changes.
   the call (`assistant_bump`, migration `0003`, default 200 a day per account, `ASSISTANT_DAILY_LIMIT`),
   and calls Claude (`ASSISTANT_MODEL`, default `claude-sonnet-5-5`); `prompt.ts` holds the instructions
   and the `interpret` tool schema. Secret `ANTHROPIC_API_KEY` is set in the Supabase dashboard only.
-- Claude Sonnet 5.5 rejects forced tool choice, so the answer is requested as structured output
-  (`output_config.format` JSON schema, API version `2026-10-21`, `thinking: between_tools`).
+- Claude Sonnet 5.5 rejects forced tool choice, and structured outputs reject this schema as too
+  complex, so the schema goes in the (cached) instructions and Claude answers plain JSON
+  (API version `2026-10-21`, `thinking: between_tools`, effort low, 30 s timeout). About 1–2.5 s.
 - The model only proposes. `planFrom` drops unknown ids, converts birr to santim, keeps quantities whole
   (half a carton → pieces), and the form shows "جهّزها المساعد — راجعها ثم احفظ". A saved draft cannot be
   opened a second time from the assistant.
