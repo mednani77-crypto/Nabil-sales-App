@@ -3,13 +3,13 @@ import { liveOps } from '../domain/balances';
 import type { Operation } from '../domain/types';
 import { todayISO } from './dates';
 
-/* A new sale, receipt or collection starts on the date of the last one added, so entering a past
+/* A new operation (sale, receipt, collection, transfer, payment, return, count) starts on the date of the last one added, so entering a past
  * month's work (e.g. all of November) does not need the date changed every time. The carry-over
  * lasts while that work goes on — the last one was added today, less than CARRY_HOURS ago — so
  * the next working day starts on today again and is not recorded in the old month by mistake. */
 
 export const CARRY_HOURS = 12;
-const DATED: ReadonlySet<Operation['type']> = new Set(['sale', 'receive', 'collection']);
+const DATED: ReadonlySet<Operation['type']> = new Set(['sale', 'receive', 'collection', 'transfer', 'companyPayment', 'customerReturn', 'companyReturn', 'stockCount']);
 
 export function carriedDate(ops: Operation[], today: string, nowMs: number): string {
   let last: Operation | undefined;

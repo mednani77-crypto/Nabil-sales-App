@@ -1,3 +1,4 @@
+import { buildRedate } from '../domain/redate';
 import type { AppDB, Attachment } from './db';
 import { buildCompanyReturn, buildCompanyReturnDecision, buildCustomerReturn, buildStockCount, buildVoid, dependentsOf, type CustomerReturnDraft } from '../domain/stockOps';
 import { balances, stockByItem } from '../domain/balances';
@@ -377,13 +378,13 @@ export async function latestAttachment(db: AppDB, opId: string): Promise<Attachm
 
 /* ---------- Phase 4: returns, stock count, void ---------- */
 
-async function ctxFor(db: AppDB) {
+async function ctxFor(db: AppDB, date = todayISO()) {
   const device = await getDevice(db);
-  return { device, ctx: { id: newId(), date: todayISO(), createdAt: stamp(), deviceId: device.id } };
+  return { device, ctx: { id: newId(), date, createdAt: stamp(), deviceId: device.id } };
 }
 
-export async function saveCustomerReturn(db: AppDB, d: CustomerReturnDraft) {
-  const { ctx } = await ctxFor(db);
+export async function saveCustomerReturn(db: AppDB, d: CustomerReturnDraft, date?: string) {
+  const { ctx } = await ctxFor(db, date);
   return db.transaction('rw', [db.operations, db.items], async () => {
     const op = unwrap(buildCustomerReturn(d, await itemsMap(db), await db.operations.toArray(), ctx));
     await db.operations.add(op);
@@ -391,8 +392,8 @@ export async function saveCustomerReturn(db: AppDB, d: CustomerReturnDraft) {
   });
 }
 
-export async function saveCompanyReturn(db: AppDB, d: { lines: DraftLine[]; reason: string }) {
-  const { device, ctx } = await ctxFor(db);
+export async function saveCompanyReturn(db: AppDB, d: { lines: DraftLine[]; reason: string }, date?: string) {
+  const { device, ctx } = await ctxFor(db, date);
   return db.transaction('rw', [db.operations, db.items, db.meta], async () => {
     const seq = await nextCounter(db, 'rc');
     const op = unwrap(buildCompanyReturn(d, await itemsMap(db), await db.operations.toArray(), { ...ctx, docNo: `RC-${device.code}${String(seq).padStart(4, '0')}` }));
@@ -410,12 +411,26 @@ export async function saveCompanyReturnDecision(db: AppDB, targetOpId: string, d
   });
 }
 
-export async function saveStockCount(db: AppDB, counts: { itemId: string; actual: number; reason?: string }[]) {
-  const { ctx } = await ctxFor(db);
+export async function saveStockCount(db: AppDB, counts: { itemId: string; actual: number; reason?: string }[], date?: string) {
+  const { ctx } = await ctxFor(db, date);
   return db.transaction('rw', [db.operations, db.items], async () => {
     const op = unwrap(buildStockCount(counts, await itemsMap(db), await db.operations.toArray(), ctx));
     await db.operations.add(op);
     return op;
+  });
+}
+
+/** Move a saved operation to another date (void + identical copy; see domain/redate). The photo of
+ *  a bank transfer stays with it. Returns the operation as it now is. */
+export async function changeOpDate(db: AppDB, opId: string, date: string): Promise<Operation> {
+  const device = await getDevice(db);
+  return db.transaction('rw', [db.operations, db.attachments], async () => {
+    const ops = await db.operations.toArray();
+    const out = unwrap(buildRedate(opId, date, todayISO(), ops, () => ({ id: newId(), date: todayISO(), createdAt: stamp(), deviceId: device.id })));
+    await db.operations.bulkAdd(out);
+    const moved = out.find((o) => o.type !== 'void' && o.type !== 'noticeStatus' && o.type !== 'companyReturnDecision')!;
+    for (const a of await db.attachments.where('opId').equals(opId).toArray()) await db.attachments.add({ ...a, id: newId(), opId: moved.id });
+    return moved;
   });
 }
 

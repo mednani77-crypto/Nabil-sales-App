@@ -28,6 +28,8 @@ import { TopBar, useToast } from '../ui/kit';
 import { addOrIncrement, LineEditor, linesTotalOf, newLine, toDraft, type LineState } from '../ui/LineEditor';
 import { CustomerPicker, ItemPicker, NewItemSheet } from '../ui/pickers';
 import { draftLines, fmtBalance } from './LineForms';
+import { DateRow } from '../ui/DateRow';
+import { useStartDate } from '../lib/carryDate';
 import { getDraft, markDraftSaved } from '../lib/assistant';
 import { FromAssistant } from '../ui/FromAssistant';
 import { customerActivity } from '../domain/moneyOps';
@@ -64,6 +66,7 @@ function CustomerReturnForm({ initialCustomer, initialInvoice, draftId }: { init
   const [lines, setLines] = useState<LineState[]>(() => (draft ? draftLines(draft.lines) : []));
   const [condition, setCondition] = useState<'good' | 'damaged'>(draft?.condition ?? 'good');
   const [settle, setSettle] = useState<'balance' | 'cash'>(draft?.settle ?? (initialCustomer ? 'balance' : 'cash'));
+  const { date, setDate, carried } = useStartDate(data.ops);
   const [picker, setPicker] = useState<'item' | 'customer' | null>(null);
   const track = Boolean(useMoneyTracking());
   const [busy, setBusy] = useState(false);
@@ -78,7 +81,7 @@ function CustomerReturnForm({ initialCustomer, initialInvoice, draftId }: { init
   async function save() {
     setBusy(true);
     try {
-      await saveCustomerReturn(db, { customerId, lines: toDraft(lines), condition, settle, invoiceOpId: invoiceId ?? undefined, track });
+      await saveCustomerReturn(db, { customerId, lines: toDraft(lines), condition, settle, invoiceOpId: invoiceId ?? undefined, track }, date);
       if (draft) markDraftSaved(draftId);
       toast(condition === 'good' ? 'سُجّل المرتجع وعاد للشاحنة' : 'سُجّل المرتجع التالف دون إضافته للمتاح');
       nav(-1);
@@ -93,6 +96,7 @@ function CustomerReturnForm({ initialCustomer, initialInvoice, draftId }: { init
     <>
       <div className="page" style={{ paddingTop: 8 }}>
         {draft && <FromAssistant missingCustomer={!customerId ? draft.customerName : undefined} />}
+        <DateRow date={date} setDate={setDate} label="تاريخ المرتجع" carried={carried} />
         <button className="card" onClick={() => setPicker('customer')} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', textAlign: 'right', cursor: 'pointer', minHeight: 64 }}>
           <span className="avatar"><Icon name="user" /></span>
           <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -170,6 +174,7 @@ function CompanyReturnForm({ draftId }: { draftId: string | null }) {
   const [draft] = useState(() => getDraft(draftId, 'companyReturn'));
   const [lines, setLines] = useState<LineState[]>(() => (draft ? draftLines(draft.lines) : []));
   const [reason, setReason] = useState(draft?.reason ?? 'تالف');
+  const { date, setDate, carried } = useStartDate(data.ops);
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const states = companyReturnStates(data.ops);
@@ -177,7 +182,7 @@ function CompanyReturnForm({ draftId }: { draftId: string | null }) {
   async function save() {
     setBusy(true);
     try {
-      const op = await saveCompanyReturn(db, { lines: toDraft(lines), reason });
+      const op = await saveCompanyReturn(db, { lines: toDraft(lines), reason }, date);
       if (draft) markDraftSaved(draftId);
       setLines([]);
       toast(`خرج المرتجع ${op.docNo} من الشاحنة — بانتظار قبول الشركة`);
@@ -200,6 +205,7 @@ function CompanyReturnForm({ draftId }: { draftId: string | null }) {
     <>
       <div className="page" style={{ paddingTop: 8 }}>
         {draft && lines.length > 0 && <FromAssistant />}
+        <DateRow date={date} setDate={setDate} label="تاريخ المرتجع" carried={carried} />
         <LineEditor lines={lines} setLines={setLines} data={data} checkStock />
         <button className="btn btn-g" style={{ border: '2px dashed var(--ink)', background: 'transparent' }} onClick={() => setPicker(true)}>
           <Icon name="search" />
@@ -253,6 +259,7 @@ export function CountScreen() {
   const draftId = params.get('draft');
   const [draft] = useState(() => getDraft(draftId, 'stockCount'));
   const [counts, setCounts] = useState<Record<string, { full: string; loose: string; reason: string }>>({});
+  const { date, setDate, carried } = useStartDate(data.ops);
   // Opened from the voice assistant: the counts he said, in whole units + loose pieces.
   const drafted = useRef(false);
   useEffect(() => {
@@ -290,7 +297,7 @@ export function CountScreen() {
   async function save() {
     setBusy(true);
     try {
-      const op = await saveStockCount(db, changed.map((r) => ({ itemId: r.it.id, actual: r.actual, reason: r.reason })));
+      const op = await saveStockCount(db, changed.map((r) => ({ itemId: r.it.id, actual: r.actual, reason: r.reason })), date);
       if (draft) markDraftSaved(draftId);
       toast(`حُفظت ${op.adjustments.length} تسوية في سجل الحركات — حساب الشركة لم يتغير`);
       nav(-1);
@@ -306,6 +313,7 @@ export function CountScreen() {
       <TopBar title="جرد الشاحنة" />
       <div className="page" style={{ paddingTop: 4 }}>
         {draft && <FromAssistant />}
+        <DateRow date={date} setDate={setDate} label="تاريخ الجرد" carried={carried} />
         <div className="note blue">أدخل الكمية الفعلية التي عددتها، بما فيها حبات العبوات المفتوحة. يظهر الفرق فورًا، والتسوية لا تغيّر حساب الشركة.</div>
         {rows.map((r) => (
           <div key={r.it.id} className="card pad" style={{ padding: 14, gap: 10, borderColor: r.diff ? 'var(--amber)' : undefined }}>
@@ -554,7 +562,7 @@ export function OperationScreen() {
         {replacement && <Link className="btn btn-g" to={`/op/${replacement}`}>عرض النسخة المعدّلة</Link>}
         {!voidOp && <OpActions op={op} data={data} after="/" />}
         {!voidOp && op.type !== 'void' && !['sale', 'receive', 'collection', 'opening'].includes(op.type) && (
-          <div className="sub" style={{ fontSize: 12.5 }}>لتغييرها: احذفها ثم سجّلها من جديد.</div>
+          <div className="sub" style={{ fontSize: 12.5 }}>لتغيير غير التاريخ: احذفها ثم سجّلها من جديد.</div>
         )}
       </div>
     </div>

@@ -9,9 +9,11 @@ import { noticeCounts } from '../domain/notices';
 import { fmtMoney, parseBirr, toBirrInput } from '../domain/money';
 import { getDraft, markDraftSaved } from '../lib/assistant';
 import { FromAssistant } from '../ui/FromAssistant';
+import { useStartDate } from '../lib/carryDate';
+import { DateRow } from '../ui/DateRow';
 import { COMPANY_BANKS, walletAccount, WALLETS, type CompanyBank, type PayDestination, type WalletKey } from '../domain/types';
 import { describePosting } from '../lib/describe';
-import { fmtDate, fmtDay, todayISO } from '../lib/dates';
+import { fmtDate, fmtDay } from '../lib/dates';
 import { BANK_LABEL, WALLET_LABEL, WALLET_SHORT } from '../lib/labels';
 import { GoodsFields, ModeSwitch, useGoodsAmount } from '../ui/GoodsAmount';
 import { Icon } from '../ui/Icon';
@@ -225,6 +227,7 @@ export function TransferScreen() {
   const [from, setFrom] = useState<WalletKey>(draft?.from ?? 'cash');
   const [to, setTo] = useState<WalletKey>(draft?.to ?? 'cbe');
   const [amount, setAmount] = useState(draft?.amount ? toBirrInput(draft.amount) : '');
+  const { date, setDate, carried } = useStartDate(data.ops);
   const [busy, setBusy] = useState(false);
   const bal = (w: WalletKey) => data.balances.get(walletAccount(w)) ?? 0;
   const amt = parseBirr(amount) ?? 0;
@@ -232,7 +235,7 @@ export function TransferScreen() {
   async function save() {
     setBusy(true);
     try {
-      await saveTransfer(db, { from, to, amount: amt }, todayISO());
+      await saveTransfer(db, { from, to, amount: amt }, date);
       if (draft) markDraftSaved(draftId);
       toast('تم التحويل — مديونيتك للشركة لم تتغير');
       nav(-1);
@@ -262,6 +265,7 @@ export function TransferScreen() {
       <TopBar title="تحويل بين المحافظ" />
       <div className="page" style={{ paddingTop: 4 }}>
         {draft && <FromAssistant />}
+        <DateRow date={date} setDate={setDate} label="تاريخ التحويل" carried={carried} />
         <div className="card pad" style={{ gap: 12 }}>
           <span className="lbl">من</span>
           {pick('from')}
@@ -306,7 +310,7 @@ export function PayScreen() {
   const [dupOk, setDupOk] = useState(false);
   const [busy, setBusy] = useState(false);
   const photo = usePhoto();
-  const today = todayISO();
+  const { date, setDate, carried } = useStartDate(data.ops);
   const gs = useGoodsAmount(data.items, data.ops, 'company');
   // Opened from the voice assistant: amount or "worth of goods", once.
   const drafted = useRef(false);
@@ -321,13 +325,13 @@ export function PayScreen() {
   const byGoods = gs.mode === 'goods';
   const amt = byGoods ? gs.amount : (parseBirr(amount) ?? 0);
   const bal = (w: WalletKey) => data.balances.get(walletAccount(w)) ?? 0;
-  const dups = amt > 0 && !dupOk ? findSimilarTransfers(data.ops, { bank, amount: amt, ref, date: today }) : [];
+  const dups = amt > 0 && !dupOk ? findSimilarTransfers(data.ops, { bank, amount: amt, ref, date }) : [];
 
   async function save(force = false) {
     if (dups.length && !force) return toast('راجع تنبيه الحوالة المشابهة أولًا', true);
     setBusy(true);
     try {
-      const op = await saveCompanyPayment(db, { source, bank, amount: amt, ref, goods: byGoods ? gs.goods : undefined }, today);
+      const op = await saveCompanyPayment(db, { source, bank, amount: amt, ref, goods: byGoods ? gs.goods : undefined }, date);
       if (draft) markDraftSaved(draftId);
       if (photo.blob) await addAttachment(db, op.id, photo.blob);
       toast(`سُجّل السداد · انخفض دينك ${fmtMoney(amt)} بر — شارك الإشعار الآن`);
@@ -344,6 +348,7 @@ export function PayScreen() {
       <TopBar title="سداد للشركة" />
       <div className="page" style={{ paddingTop: 4 }}>
         {draft && <FromAssistant />}
+        <DateRow date={date} setDate={setDate} label="تاريخ السداد" carried={carried} />
         <div className="card pad" style={{ gap: 12 }}>
           <ModeSwitch mode={gs.mode} setMode={(m) => { gs.setMode(m); setDupOk(false); }} />
           {byGoods ? (

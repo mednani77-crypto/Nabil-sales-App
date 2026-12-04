@@ -8,10 +8,10 @@ import { fmtMoney, parseBirr, toBirrInput } from '../domain/money';
 import { customerAccount, type CompanyBank, type OpLine, type Operation, type PayMode } from '../domain/types';
 import { useMoneyTracking } from '../hooks/useMoneyTracking';
 import { fromDestination, MethodPicker, toDestination, type Method } from './MoneyTracking';
-import { fmtDate, todayISO } from '../lib/dates';
 import { getDraft, markDraftSaved, type LineDraft } from '../lib/assistant';
 import { FromAssistant } from '../ui/FromAssistant';
 import { useStartDate } from '../lib/carryDate';
+import { DateRow } from '../ui/DateRow';
 import { Icon } from '../ui/Icon';
 import { TopBar, useToast } from '../ui/kit';
 import { addOrIncrement, LineEditor, linesTotalOf, toDraft, type LineState } from '../ui/LineEditor';
@@ -46,20 +46,7 @@ function EmptyLines() {
 }
 
 /** Date of the operation: today by default, any earlier day (e.g. entering older invoices). */
-/** Date of the operation. `carried`: the date came from the last operation added (see lib/carryDate). */
-export function DateRow({ date, setDate, label, carried }: { date: string; setDate: (d: string) => void; label: string; carried?: boolean }) {
-  const today = todayISO();
-  return (
-    <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px 8px 8px', borderColor: carried ? 'var(--amber)' : undefined }}>
-      <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
-        <span className="lbl">{label}</span>
-        <span className="num" style={{ fontSize: 13, fontWeight: 600, color: date !== today ? 'var(--amber-ink)' : undefined }}>{date === today ? 'اليوم' : `${carried ? 'تاريخ آخر عملية' : 'تاريخ سابق'} · ${fmtDate(date)}`}</span>
-      </span>
-      {date !== today && <button className="chip" style={{ minHeight: 40, fontSize: 13 }} onClick={() => setDate(today)}>اليوم</button>}
-      <input className="inp num" type="date" aria-label={label} value={date} max={today} onChange={(e) => e.target.value && setDate(e.target.value)} style={{ width: 160, minHeight: 44 }} />
-    </div>
-  );
-}
+export { DateRow } from '../ui/DateRow';
 
 /** Lines of a saved operation, back into editable form. */
 function toLineState(lines: OpLine[]): LineState[] {

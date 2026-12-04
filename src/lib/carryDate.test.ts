@@ -25,12 +25,14 @@ describe('date of a new operation', () => {
     expect(carriedDate([op('receive', '2026-11-20', hoursAgo(CARRY_HOURS - 0.5))], TODAY, NOW)).toBe('2026-11-20');
   });
 
-  it('ignores deleted operations and operations without a date to pick (transfers)', () => {
+  it('ignores deleted operations and operations without a date to pick (opening balances)', () => {
     const sale = op('sale', '2026-11-03', hoursAgo(2));
     const later = op('sale', '2026-11-09', hoursAgo(1));
     const voidIt = { id: 'v1', type: 'void', targetOpId: later.id, reason: 'x', date: TODAY, createdAt: hoursAgo(0.5), deviceId: 'd', syncState: 'synced' } as unknown as Operation;
-    const transfer = op('transfer', TODAY, hoursAgo(0.1));
-    expect(carriedDate([sale, later, voidIt, transfer], TODAY, NOW)).toBe('2026-11-03');
+    const opening = { id: 'op1', type: 'opening', date: TODAY, createdAt: hoursAgo(0.1), deviceId: 'd', syncState: 'synced', company: 0, customers: [], wallets: { cash: 0, cbe: 0, ebirr: 0 }, stock: [] } as unknown as Operation;
+    expect(carriedDate([sale, later, voidIt, opening], TODAY, NOW)).toBe('2026-11-03');
+    // Every other kind entered with a date carries it (transfers, payments, returns, counts).
+    expect(carriedDate([sale, op('transfer', '2026-11-07', hoursAgo(0.1))], TODAY, NOW)).toBe('2026-11-07');
   });
 
   it('starts on today on a new working day, even if the last one was added a few hours ago', () => {
