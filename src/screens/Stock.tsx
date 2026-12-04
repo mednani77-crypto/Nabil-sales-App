@@ -27,7 +27,9 @@ import { Icon } from '../ui/Icon';
 import { TopBar, useToast } from '../ui/kit';
 import { addOrIncrement, LineEditor, linesTotalOf, newLine, toDraft, type LineState } from '../ui/LineEditor';
 import { CustomerPicker, ItemPicker, NewItemSheet } from '../ui/pickers';
-import { fmtBalance } from './LineForms';
+import { draftLines, fmtBalance } from './LineForms';
+import { getDraft, markDraftSaved } from '../lib/assistant';
+import { FromAssistant } from '../ui/FromAssistant';
 import { customerActivity } from '../domain/moneyOps';
 
 const errText = (e: unknown, fallback = 'تعذّر الحفظ') => (e instanceof DomainError ? e.errors.join('\n') : fallback);
@@ -35,6 +37,7 @@ const errText = (e: unknown, fallback = 'تعذّر الحفظ') => (e instanceo
 /* ================= RETURNS ================= */
 export function ReturnsScreen() {
   const [params] = useSearchParams();
+  const draftId = params.get('draft');
   const [tab, setTab] = useState<'cust' | 'co'>(params.get('tab') === 'co' ? 'co' : 'cust');
   return (
     <div className="anim">
@@ -45,20 +48,22 @@ export function ReturnsScreen() {
           <button className={tab === 'co' ? 'on' : ''} onClick={() => setTab('co')}>منّي إلى الشركة</button>
         </div>
       </div>
-      {tab === 'cust' ? <CustomerReturnForm initialCustomer={params.get('customer')} initialInvoice={params.get('invoice')} /> : <CompanyReturnForm />}
+      {tab === 'cust' ? <CustomerReturnForm initialCustomer={params.get('customer')} initialInvoice={params.get('invoice')} draftId={draftId} /> : <CompanyReturnForm draftId={draftId} />}
     </div>
   );
 }
 
-function CustomerReturnForm({ initialCustomer, initialInvoice }: { initialCustomer: string | null; initialInvoice: string | null }) {
+function CustomerReturnForm({ initialCustomer, initialInvoice, draftId }: { initialCustomer: string | null; initialInvoice: string | null; draftId: string | null }) {
   const data = useData();
   const nav = useNavigate();
   const toast = useToast();
-  const [customerId, setCustomerId] = useState<string | null>(initialCustomer);
+  // Opened from the voice assistant: start from what it understood.
+  const [draft] = useState(() => getDraft(draftId, 'customerReturn'));
+  const [customerId, setCustomerId] = useState<string | null>(draft ? draft.customerId : initialCustomer);
   const [invoiceId, setInvoiceId] = useState<string | null>(initialInvoice);
-  const [lines, setLines] = useState<LineState[]>([]);
-  const [condition, setCondition] = useState<'good' | 'damaged'>('good');
-  const [settle, setSettle] = useState<'balance' | 'cash'>(initialCustomer ? 'balance' : 'cash');
+  const [lines, setLines] = useState<LineState[]>(() => (draft ? draftLines(draft.lines) : []));
+  const [condition, setCondition] = useState<'good' | 'damaged'>(draft?.condition ?? 'good');
+  const [settle, setSettle] = useState<'balance' | 'cash'>(draft?.settle ?? (initialCustomer ? 'balance' : 'cash'));
   const [picker, setPicker] = useState<'item' | 'customer' | null>(null);
   const track = Boolean(useMoneyTracking());
   const [busy, setBusy] = useState(false);
@@ -74,6 +79,7 @@ function CustomerReturnForm({ initialCustomer, initialInvoice }: { initialCustom
     setBusy(true);
     try {
       await saveCustomerReturn(db, { customerId, lines: toDraft(lines), condition, settle, invoiceOpId: invoiceId ?? undefined, track });
+      if (draft) markDraftSaved(draftId);
       toast(condition === 'good' ? 'سُجّل المرتجع وعاد للشاحنة' : 'سُجّل المرتجع التالف دون إضافته للمتاح');
       nav(-1);
     } catch (e) {
@@ -86,6 +92,7 @@ function CustomerReturnForm({ initialCustomer, initialInvoice }: { initialCustom
   return (
     <>
       <div className="page" style={{ paddingTop: 8 }}>
+        {draft && <FromAssistant missingCustomer={!customerId ? draft.customerName : undefined} />}
         <button className="card" onClick={() => setPicker('customer')} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', textAlign: 'right', cursor: 'pointer', minHeight: 64 }}>
           <span className="avatar"><Icon name="user" /></span>
           <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -157,11 +164,12 @@ function CustomerReturnForm({ initialCustomer, initialInvoice }: { initialCustom
   );
 }
 
-function CompanyReturnForm() {
+function CompanyReturnForm({ draftId }: { draftId: string | null }) {
   const data = useData();
   const toast = useToast();
-  const [lines, setLines] = useState<LineState[]>([]);
-  const [reason, setReason] = useState('تالف');
+  const [draft] = useState(() => getDraft(draftId, 'companyReturn'));
+  const [lines, setLines] = useState<LineState[]>(() => (draft ? draftLines(draft.lines) : []));
+  const [reason, setReason] = useState(draft?.reason ?? 'تالف');
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const states = companyReturnStates(data.ops);
@@ -170,6 +178,7 @@ function CompanyReturnForm() {
     setBusy(true);
     try {
       const op = await saveCompanyReturn(db, { lines: toDraft(lines), reason });
+      if (draft) markDraftSaved(draftId);
       setLines([]);
       toast(`خرج المرتجع ${op.docNo} من الشاحنة — بانتظار قبول الشركة`);
     } catch (e) {
@@ -190,6 +199,7 @@ function CompanyReturnForm() {
   return (
     <>
       <div className="page" style={{ paddingTop: 8 }}>
+        {draft && lines.length > 0 && <FromAssistant />}
         <LineEditor lines={lines} setLines={setLines} data={data} checkStock />
         <button className="btn btn-g" style={{ border: '2px dashed var(--ink)', background: 'transparent' }} onClick={() => setPicker(true)}>
           <Icon name="search" />
@@ -239,7 +249,26 @@ export function CountScreen() {
   const data = useData();
   const nav = useNavigate();
   const toast = useToast();
+  const [params] = useSearchParams();
+  const draftId = params.get('draft');
+  const [draft] = useState(() => getDraft(draftId, 'stockCount'));
   const [counts, setCounts] = useState<Record<string, { full: string; loose: string; reason: string }>>({});
+  // Opened from the voice assistant: the counts he said, in whole units + loose pieces.
+  const drafted = useRef(false);
+  useEffect(() => {
+    if (!draft || drafted.current || !data.items.length) return;
+    drafted.current = true;
+    const next: Record<string, { full: string; loose: string; reason: string }> = {};
+    for (const c of draft.counts) {
+      const it = data.itemsById.get(c.itemId);
+      if (!it) continue;
+      const main = it.units[0];
+      const multi = it.units.length > 1;
+      const full = multi ? Math.floor(c.actual / main.factor) : c.actual;
+      next[it.id] = { full: String(full), loose: String(multi ? c.actual - full * main.factor : 0), reason: 'خطأ عدّ' };
+    }
+    setCounts(next);
+  }, [draft, data.items, data.itemsById]);
   const [busy, setBusy] = useState(false);
 
   const rows = data.items.map((it) => {
@@ -262,6 +291,7 @@ export function CountScreen() {
     setBusy(true);
     try {
       const op = await saveStockCount(db, changed.map((r) => ({ itemId: r.it.id, actual: r.actual, reason: r.reason })));
+      if (draft) markDraftSaved(draftId);
       toast(`حُفظت ${op.adjustments.length} تسوية في سجل الحركات — حساب الشركة لم يتغير`);
       nav(-1);
     } catch (e) {
@@ -275,6 +305,7 @@ export function CountScreen() {
     <div className="anim">
       <TopBar title="جرد الشاحنة" />
       <div className="page" style={{ paddingTop: 4 }}>
+        {draft && <FromAssistant />}
         <div className="note blue">أدخل الكمية الفعلية التي عددتها، بما فيها حبات العبوات المفتوحة. يظهر الفرق فورًا، والتسوية لا تغيّر حساب الشركة.</div>
         {rows.map((r) => (
           <div key={r.it.id} className="card pad" style={{ padding: 14, gap: 10, borderColor: r.diff ? 'var(--amber)' : undefined }}>

@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../db/db';
 import { addAttachment, DomainError, saveCompanyPayment, saveTransfer } from '../db/repo';
 import { useData } from '../hooks/useData';
 import { allPostings } from '../domain/balances';
 import { findSimilarTransfers } from '../domain/moneyOps';
 import { noticeCounts } from '../domain/notices';
-import { fmtMoney, parseBirr } from '../domain/money';
+import { fmtMoney, parseBirr, toBirrInput } from '../domain/money';
+import { getDraft, markDraftSaved } from '../lib/assistant';
+import { FromAssistant } from '../ui/FromAssistant';
 import { COMPANY_BANKS, walletAccount, WALLETS, type CompanyBank, type PayDestination, type WalletKey } from '../domain/types';
 import { describePosting } from '../lib/describe';
 import { fmtDate, fmtDay, todayISO } from '../lib/dates';
@@ -217,9 +219,12 @@ export function TransferScreen() {
   const data = useData();
   const nav = useNavigate();
   const toast = useToast();
-  const [from, setFrom] = useState<WalletKey>('cash');
-  const [to, setTo] = useState<WalletKey>('cbe');
-  const [amount, setAmount] = useState('');
+  const [params] = useSearchParams();
+  const draftId = params.get('draft');
+  const [draft] = useState(() => getDraft(draftId, 'transfer'));
+  const [from, setFrom] = useState<WalletKey>(draft?.from ?? 'cash');
+  const [to, setTo] = useState<WalletKey>(draft?.to ?? 'cbe');
+  const [amount, setAmount] = useState(draft?.amount ? toBirrInput(draft.amount) : '');
   const [busy, setBusy] = useState(false);
   const bal = (w: WalletKey) => data.balances.get(walletAccount(w)) ?? 0;
   const amt = parseBirr(amount) ?? 0;
@@ -228,6 +233,7 @@ export function TransferScreen() {
     setBusy(true);
     try {
       await saveTransfer(db, { from, to, amount: amt }, todayISO());
+      if (draft) markDraftSaved(draftId);
       toast('تم التحويل — مديونيتك للشركة لم تتغير');
       nav(-1);
     } catch (e) {
@@ -255,6 +261,7 @@ export function TransferScreen() {
     <div className="anim">
       <TopBar title="تحويل بين المحافظ" />
       <div className="page" style={{ paddingTop: 4 }}>
+        {draft && <FromAssistant />}
         <div className="card pad" style={{ gap: 12 }}>
           <span className="lbl">من</span>
           {pick('from')}
@@ -289,15 +296,28 @@ export function PayScreen() {
   const data = useData();
   const nav = useNavigate();
   const toast = useToast();
-  const [amount, setAmount] = useState('');
-  const [source, setSource] = useState<WalletKey>('cbe');
-  const [bank, setBank] = useState<CompanyBank>('cbe');
-  const [ref, setRef] = useState('');
+  const [params] = useSearchParams();
+  const draftId = params.get('draft');
+  const [draft] = useState(() => getDraft(draftId, 'companyPayment'));
+  const [amount, setAmount] = useState(draft && !draft.goods && draft.amount ? toBirrInput(draft.amount) : '');
+  const [source, setSource] = useState<WalletKey>(draft?.source ?? 'cbe');
+  const [bank, setBank] = useState<CompanyBank>(draft?.bank ?? 'cbe');
+  const [ref, setRef] = useState(draft?.ref ?? '');
   const [dupOk, setDupOk] = useState(false);
   const [busy, setBusy] = useState(false);
   const photo = usePhoto();
   const today = todayISO();
   const gs = useGoodsAmount(data.items, data.ops, 'company');
+  // Opened from the voice assistant: amount or "worth of goods", once.
+  const drafted = useRef(false);
+  useEffect(() => {
+    if (!draft || drafted.current) return;
+    drafted.current = true;
+    if (draft.goods) {
+      gs.setMode('goods', false);
+      gs.setG({ itemId: draft.goods.itemId, unitName: draft.goods.unitName, qty: String(draft.goods.qty), price: toBirrInput(draft.goods.unitPrice) });
+    } else gs.setMode('money', false);
+  }, [draft, gs]);
   const byGoods = gs.mode === 'goods';
   const amt = byGoods ? gs.amount : (parseBirr(amount) ?? 0);
   const bal = (w: WalletKey) => data.balances.get(walletAccount(w)) ?? 0;
@@ -308,6 +328,7 @@ export function PayScreen() {
     setBusy(true);
     try {
       const op = await saveCompanyPayment(db, { source, bank, amount: amt, ref, goods: byGoods ? gs.goods : undefined }, today);
+      if (draft) markDraftSaved(draftId);
       if (photo.blob) await addAttachment(db, op.id, photo.blob);
       toast(`سُجّل السداد · انخفض دينك ${fmtMoney(amt)} بر — شارك الإشعار الآن`);
       nav('/notices?f=recorded', { replace: true });
@@ -322,6 +343,7 @@ export function PayScreen() {
     <div className="anim">
       <TopBar title="سداد للشركة" />
       <div className="page" style={{ paddingTop: 4 }}>
+        {draft && <FromAssistant />}
         <div className="card pad" style={{ gap: 12 }}>
           <ModeSwitch mode={gs.mode} setMode={(m) => { gs.setMode(m); setDupOk(false); }} />
           {byGoods ? (

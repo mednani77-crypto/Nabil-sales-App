@@ -10,6 +10,7 @@ import { useMoneyTracking } from '../hooks/useMoneyTracking';
 import { fromDestination, MethodPicker, toDestination, type Method } from './MoneyTracking';
 import { fmtDate, todayISO } from '../lib/dates';
 import { getDraft, markDraftSaved, type LineDraft } from '../lib/assistant';
+import { FromAssistant } from '../ui/FromAssistant';
 import { Icon } from '../ui/Icon';
 import { TopBar, useToast } from '../ui/kit';
 import { addOrIncrement, LineEditor, linesTotalOf, toDraft, type LineState } from '../ui/LineEditor';
@@ -64,18 +65,8 @@ function toLineState(lines: OpLine[]): LineState[] {
 }
 
 /** Lines proposed by the voice assistant, as editable form lines. */
-function draftLines(lines: LineDraft[]): LineState[] {
+export function draftLines(lines: LineDraft[]): LineState[] {
   return lines.map((l, i) => ({ key: `a${i}-${l.itemId}`, itemId: l.itemId, unitName: l.unitName, qty: String(l.qty), price: toBirrInput(l.unitPrice) }));
-}
-
-/** Banner on a form opened from the assistant: nothing is saved until Nabil presses save. */
-export function FromAssistant({ missingCustomer }: { missingCustomer?: string }) {
-  return (
-    <div className="note blue" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <b>جهّزها المساعد — راجعها ثم احفظ</b>
-      {missingCustomer && <span style={{ color: 'var(--amber-ink)' }}>«{missingCustomer}» ليس في قائمة العملاء: اختره من القائمة أو أضفه.</span>}
-    </div>
-  );
 }
 
 /** The operation being edited (?edit=<id>), and the app data as it would be without it,
@@ -140,6 +131,7 @@ export function SaleScreen() {
     setPayMode(draft.payMode);
     if (draft.payMode === 'partial' && draft.paid) setPaidText(toBirrInput(draft.paid));
     if (draft.method) setMethod(draft.method);
+    if (draft.bank) setBank(draft.bank);
   }, [draft]);
 
   const customer = customerId ? data.customersById.get(customerId) : undefined;

@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { stockByItem } from '../domain/balances';
 import { buildOpening, buildReceive, buildSale } from '../domain/operations';
+import { buildCollection, buildTransfer } from '../domain/moneyOps';
+import { balances } from '../domain/balances';
+import { buildNoticeStatus } from '../domain/notices';
 import type { Customer, Item, Operation } from '../domain/types';
-import { answerQuestion, birrToSantim, buildRequest, draftSaved, getDraft, markDraftSaved, planFrom, putDraft, type AssistantPlan, type PlanContext } from './assistant';
+import { answerQuestion, birrToSantim, buildRequest, draftSaved, FORM_PATH, getDraft, markDraftSaved, planFrom, putDraft, type AssistantPlan, type PlanContext } from './assistant';
 
 const b = (birr: number) => birr * 100;
 const T = '2026-12-01T00:00:00Z';
@@ -126,5 +129,106 @@ describe('voice assistant: checking what Claude understood', () => {
     markDraftSaved(id);
     expect(draftSaved(id)).toBe(true);
     expect(getDraft(id, 'receive')).toBeUndefined();
+  });
+});
+
+describe('voice assistant: every operation of the app', () => {
+  // A world with money tracking on: a customer paid straight into the company CBE account (a notice),
+  // and 1,000 sits in the cash wallet.
+  function tracked(): PlanContext {
+    const ops = world();
+    ops.push(ok(buildCollection({ customerId: 'c2', amount: b(300), destination: { kind: 'company', bank: 'cbe' }, ref: 'FT1', track: true }, ctxOp(TODAY))));
+    ops.push(ok(buildCollection({ customerId: 'c1', amount: b(1000), destination: { kind: 'wallet', wallet: 'cash' }, track: true }, ctxOp(TODAY))));
+    return { items, customers, ops, today: TODAY, tracking: true };
+  }
+  const noticeId = (c: PlanContext) => c.ops.find((o) => o.type === 'collection' && o.ref === 'FT1')!.id;
+
+  it('a customer paying into a personal wallet or the company account, with bank and reference', () => {
+    const p = planFrom({ kind: 'collection', customerId: 'c1', amount: 2000, method: 'company', bank: 'awash', ref: 'FT9', summary: '' }, tracked());
+    expect(p).toMatchObject({ kind: 'collection', method: 'company', bank: 'awash', ref: 'FT9', amount: b(2000), warnings: [] });
+    // Tracking off: where the money went does not matter, and he is told so.
+    const off = planFrom({ kind: 'collection', customerId: 'c1', amount: 2000, method: 'cbe', summary: '' }, ctx());
+    expect(off.warnings.join(' ')).toContain('تتبع المال غير مفعّل');
+  });
+
+  it('transfers and payments to the company need money tracking; their forms get the details', () => {
+    const t = planFrom({ kind: 'transfer', from: 'cash', to: 'ebirr', amount: 500, summary: '' }, tracked());
+    expect(t).toMatchObject({ kind: 'transfer', from: 'cash', to: 'ebirr', amount: b(500), needsTracking: false });
+    const pay = planFrom({ kind: 'companyPayment', from: 'cbe', bank: 'abyssinia', amount: 40000, ref: 'FT7', summary: '' }, tracked());
+    expect(pay).toMatchObject({ kind: 'companyPayment', source: 'cbe', bank: 'abyssinia', amount: b(40000), ref: 'FT7' });
+    const goods = planFrom({ kind: 'companyPayment', goods: { itemId: 'rice', unitName: 'كنتال', qty: 2 }, summary: '' }, tracked());
+    expect(goods).toMatchObject({ amount: b(3400), source: 'cash', bank: 'cbe' }); // company price of rice: 1,700
+    const off = planFrom({ kind: 'transfer', from: 'cash', to: 'cbe', amount: 5, summary: '' }, ctx());
+    expect(off.needsTracking).toBe(true);
+    expect(FORM_PATH.transfer).toBe('/transfer');
+  });
+
+  it('returns from a customer and to the company', () => {
+    const r = planFrom({ kind: 'customerReturn', customerId: 'c1', lines: [{ itemId: 'rice', unitName: 'كنتال', qty: 1, unitPrice: 0 }], condition: 'damaged', summary: '' }, ctx());
+    expect(r).toMatchObject({ kind: 'customerReturn', customerId: 'c1', condition: 'damaged', settle: 'balance' });
+    if (r.kind !== 'customerReturn') throw new Error();
+    expect(r.lines[0].unitPrice).toBe(b(1750)); // what he charged Ahmed
+    const noCustomer = planFrom({ kind: 'customerReturn', lines: [{ itemId: 'rice', unitName: 'كنتال', qty: 1 }], settle: 'balance', summary: '' }, ctx());
+    expect(noCustomer).toMatchObject({ settle: 'cash' }); // nobody to credit: money back
+    const co = planFrom({ kind: 'companyReturn', lines: [{ itemId: 'oil', unitName: 'كرتون', qty: 1 }], reason: 'منتهي الصلاحية', summary: '' }, ctx());
+    expect(co).toMatchObject({ kind: 'companyReturn', reason: 'منتهي الصلاحية' });
+    expect(FORM_PATH.companyReturn).toBe('/returns?tab=co');
+  });
+
+  it('a stock count adds full units and loose pieces of the same item', () => {
+    const p = planFrom({ kind: 'stockCount', counts: [{ itemId: 'oil', unitName: 'كرتون', qty: 1 }, { itemId: 'oil', unitName: 'حبة', qty: 3 }, { itemId: 'rice', unitName: 'كنتال', qty: 7 }, { itemId: 'zz', unitName: 'x', qty: 1 }], summary: '' }, ctx());
+    expect(p).toMatchObject({ kind: 'stockCount', counts: [{ itemId: 'oil', actual: 15 }, { itemId: 'rice', actual: 7 }] });
+    expect(p.warnings.length).toBe(1);
+  });
+
+  it('bank notices: only open ones, only a forward step (recorded → sent → confirmed)', () => {
+    const c = tracked();
+    const id = noticeId(c);
+    expect(planFrom({ kind: 'noticeStatus', noticeIds: [id, 'nope', id], noticeStatus: 'sent', summary: '' }, c)).toMatchObject({ noticeIds: [id], status: 'sent' });
+    c.ops.push(ok(buildNoticeStatus(id, 'sent', c.ops, ctxOp(TODAY))));
+    const again = planFrom({ kind: 'noticeStatus', noticeIds: [id], noticeStatus: 'sent', summary: '' }, c);
+    expect(again).toMatchObject({ noticeIds: [] });
+    expect(again.warnings.join(' ')).toContain('مسبقًا');
+    expect(planFrom({ kind: 'noticeStatus', noticeIds: [id], noticeStatus: 'confirmed', summary: '' }, c)).toMatchObject({ noticeIds: [id], status: 'confirmed' });
+  });
+
+  it('a new customer, and a name that already exists', () => {
+    expect(planFrom({ kind: 'newCustomer', customerName: 'دكان سالم', phone: '0911', area: 'كزيرا', summary: '' }, ctx())).toMatchObject({ kind: 'newCustomer', name: 'دكان سالم', phone: '0911', area: 'كزيرا', warnings: [] });
+    expect(planFrom({ kind: 'newCustomer', customerName: 'أحمد', summary: '' }, ctx()).warnings.join(' ')).toContain('مسبقًا');
+    expect(planFrom({ kind: 'newCustomer', customerName: '', summary: '' }, ctx()).kind).toBe('unclear');
+  });
+
+  it('open, edit or delete: goes to the screens that already do it, for live operations only', () => {
+    const c = ctx();
+    const sale = c.ops.find((o) => o.type === 'sale')!;
+    expect(planFrom({ kind: 'open', target: 'operation', opId: sale.id, action: 'edit', summary: '' }, c)).toMatchObject({ kind: 'open', path: `/sale?edit=${sale.id}` });
+    expect(planFrom({ kind: 'open', target: 'operation', opId: sale.id, action: 'delete', summary: '' }, c)).toMatchObject({ path: `/invoices/${sale.id}` });
+    expect(planFrom({ kind: 'open', target: 'statement', customerId: 'c1', summary: '' }, c)).toMatchObject({ path: '/reports?acct=c1', label: 'كشف حساب أحمد' });
+    expect(planFrom({ kind: 'open', target: 'statement', summary: '' }, c)).toMatchObject({ path: '/reports?acct=company' });
+    expect(planFrom({ kind: 'open', target: 'item', itemId: 'oil', summary: '' }, c)).toMatchObject({ path: '/truck/oil' });
+    expect(planFrom({ kind: 'open', target: 'operation', opId: 'gone', summary: '' }, c).kind).toBe('unclear');
+    expect(planFrom({ kind: 'open', target: 'nowhere', summary: '' }, c).kind).toBe('unclear');
+  });
+
+  it('more questions, answered from the app figures (flat topic too)', () => {
+    const c = tracked();
+    const ask = (raw: Record<string, unknown>) => answerQuestion(planFrom({ kind: 'question', summary: '', ...raw }, c) as Extract<AssistantPlan, { kind: 'question' }>, c);
+    expect(ask({ topic: 'received_today' })).toBe('استلمت اليوم من العملاء 1,300 بر');
+    expect(ask({ topic: 'wallets' })).toBe('معك 1,000 بر — النقد في اليد 1,000، CBE الشخصي 0، Ebirr الشخصي 0');
+    expect(ask({ topic: 'notices_pending' })).toBe('إشعارات لم تُرسل: 1 · بانتظار تأكيد الشركة: 0');
+    expect(ask({ topic: 'late_customers' })).toContain('متأخرون');
+    expect(ask({ topic: 'item_stock', itemId: 'oil' })).toBe('باقي في الشاحنة من زيت: 2 كرتون');
+  });
+
+  it('the request carries tracking, open notices and recent operations (newest first)', () => {
+    const c = tracked();
+    const r = buildRequest('x', TODAY, [rice, oil], [ahmed, ali], c.ops, true);
+    expect(r.tracking).toBe(true);
+    expect(r.notices).toEqual([{ id: noticeId(c), date: TODAY, amount: 300, from: 'علي', bank: 'CBE', status: 'not sent yet' }]);
+    expect(r.recent[0]).toMatchObject({ type: 'تحصيل', customer: 'أحمد', amount: 1000 });
+    expect(r.recent.some((o) => o.type === 'بيع' && o.docNo === 'S1' && o.amount === 3500)).toBe(true);
+    // Transfers between wallets also appear.
+    c.ops.push(ok(buildTransfer({ from: 'cash', to: 'cbe', amount: b(100) }, balances(c.ops), ctxOp(TODAY))));
+    expect(buildRequest('x', TODAY, [rice], [ahmed], c.ops, true).recent[0]).toMatchObject({ type: 'تحويل', amount: 100 });
   });
 });

@@ -13,7 +13,8 @@ import { GoodsFields, ModeSwitch, useGoodsAmount } from '../ui/GoodsAmount';
 import { Icon } from '../ui/Icon';
 import { TopBar, useToast } from '../ui/kit';
 import { CustomerPicker } from '../ui/pickers';
-import { DateRow, fmtBalance, FromAssistant } from './LineForms';
+import { DateRow, fmtBalance } from './LineForms';
+import { FromAssistant } from '../ui/FromAssistant';
 import { getDraft, markDraftSaved } from '../lib/assistant';
 import { DuplicateWarning, fromDestination, MethodPicker, toDestination, usePhoto, type Method } from './MoneyTracking';
 import { useMoneyTracking } from '../hooks/useMoneyTracking';
@@ -94,6 +95,8 @@ export function CollectScreen() {
     setCustomerId(draft.customerId);
     setDate(draft.date);
     if (draft.method) setMethod(draft.method);
+    if (draft.bank) setBank(draft.bank);
+    if (draft.ref) setRef(draft.ref);
     if (draft.goods) {
       gs.setMode('goods', false);
       gs.setG({ itemId: draft.goods.itemId, unitName: draft.goods.unitName, qty: String(draft.goods.qty), price: toBirrInput(draft.goods.unitPrice) });
