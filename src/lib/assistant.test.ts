@@ -86,6 +86,12 @@ describe('voice assistant: checking what Claude understood', () => {
     expect(bad.warnings.length).toBe(2);
   });
 
+  it('no date said: the carried-over date of the last operation added, if any', () => {
+    expect(planFrom({ kind: 'receive', lines: [], summary: '' }, { ...ctx(), defaultDate: '2026-11-20' })).toMatchObject({ date: '2026-11-20' });
+    expect(planFrom({ kind: 'collection', customerId: 'c1', amount: 5, date: '', summary: '' }, { ...ctx(), defaultDate: '2026-11-20' })).toMatchObject({ date: '2026-11-20' });
+    expect(planFrom({ kind: 'receive', lines: [], date: '2026-11-02', summary: '' }, { ...ctx(), defaultDate: '2026-11-20' })).toMatchObject({ date: '2026-11-02' });
+  });
+
   it('dates: yesterday is kept, a future day is not', () => {
     expect(planFrom({ kind: 'receive', lines: [], date: '2026-12-03', summary: '' }, ctx())).toMatchObject({ date: '2026-12-03' });
     const f = planFrom({ kind: 'receive', lines: [], date: '2026-12-09', summary: '' }, ctx());

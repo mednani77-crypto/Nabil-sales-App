@@ -133,6 +133,8 @@ export interface PlanContext {
   ops: Operation[];
   today: string;
   tracking?: boolean;
+  /** Date of an operation when none was said (the carried-over date, see lib/carryDate). */
+  defaultDate?: string;
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -200,9 +202,10 @@ function readLines(raw: unknown, ctx: PlanContext, priceFor: PriceFor, warnings:
   return lines;
 }
 
-function readDate(v: unknown, today: string, warnings: string[]): string {
+function readDate(v: unknown, today: string, warnings: string[], fallback = today): string {
   const d = str(v);
-  if (!d || d === today) return today;
+  if (!d) return fallback;
+  if (d === today) return today;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d))) return today;
   if (d > today) {
     warnings.push('التاريخ المفهوم في المستقبل — استخدمت اليوم');
@@ -293,7 +296,7 @@ export function planFrom(raw: RawInterpretation, ctx: PlanContext): AssistantPla
   switch (kind) {
     case 'sale': {
       const lines = readLines(raw.lines, ctx, customerPrice, warnings);
-      const date = readDate(raw.date, ctx.today, warnings);
+      const date = readDate(raw.date, ctx.today, warnings, ctx.defaultDate);
       const payMode: PayMode = oneOf(raw.payMode, ['cash', 'credit', 'partial'] as const) ?? (customerId || customerName ? 'credit' : 'cash');
       let paid = 0;
       if (payMode === 'partial') {
@@ -305,10 +308,10 @@ export function planFrom(raw: RawInterpretation, ctx: PlanContext): AssistantPla
     }
     case 'receive': {
       const lines = readLines(raw.lines, ctx, usualPrice, warnings);
-      return { kind, lines, date: readDate(raw.date, ctx.today, warnings), summary, warnings };
+      return { kind, lines, date: readDate(raw.date, ctx.today, warnings, ctx.defaultDate), summary, warnings };
     }
     case 'collection': {
-      const date = readDate(raw.date, ctx.today, warnings);
+      const date = readDate(raw.date, ctx.today, warnings, ctx.defaultDate);
       let goods: GoodsDraft | undefined;
       let amount = 0;
       if (raw.goods && typeof raw.goods === 'object') {

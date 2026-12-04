@@ -11,6 +11,7 @@ import { fromDestination, MethodPicker, toDestination, type Method } from './Mon
 import { fmtDate, todayISO } from '../lib/dates';
 import { getDraft, markDraftSaved, type LineDraft } from '../lib/assistant';
 import { FromAssistant } from '../ui/FromAssistant';
+import { useStartDate } from '../lib/carryDate';
 import { Icon } from '../ui/Icon';
 import { TopBar, useToast } from '../ui/kit';
 import { addOrIncrement, LineEditor, linesTotalOf, toDraft, type LineState } from '../ui/LineEditor';
@@ -45,13 +46,14 @@ function EmptyLines() {
 }
 
 /** Date of the operation: today by default, any earlier day (e.g. entering older invoices). */
-export function DateRow({ date, setDate, label }: { date: string; setDate: (d: string) => void; label: string }) {
+/** Date of the operation. `carried`: the date came from the last operation added (see lib/carryDate). */
+export function DateRow({ date, setDate, label, carried }: { date: string; setDate: (d: string) => void; label: string; carried?: boolean }) {
   const today = todayISO();
   return (
-    <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px 8px 8px' }}>
+    <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px 8px 8px', borderColor: carried ? 'var(--amber)' : undefined }}>
       <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
         <span className="lbl">{label}</span>
-        <span className="num" style={{ fontSize: 13, fontWeight: 600, color: date !== today ? 'var(--amber-ink)' : undefined }}>{date === today ? 'اليوم' : `تاريخ سابق · ${fmtDate(date)}`}</span>
+        <span className="num" style={{ fontSize: 13, fontWeight: 600, color: date !== today ? 'var(--amber-ink)' : undefined }}>{date === today ? 'اليوم' : `${carried ? 'تاريخ آخر عملية' : 'تاريخ سابق'} · ${fmtDate(date)}`}</span>
       </span>
       {date !== today && <button className="chip" style={{ minHeight: 40, fontSize: 13 }} onClick={() => setDate(today)}>اليوم</button>}
       <input className="inp num" type="date" aria-label={label} value={date} max={today} onChange={(e) => e.target.value && setDate(e.target.value)} style={{ width: 160, minHeight: 44 }} />
@@ -102,7 +104,7 @@ export function SaleScreen() {
   const [customerId, setCustomerId] = useState<string | null>(params.get('customer'));
   const [payMode, setPayMode] = useState<PayMode>(params.get('customer') ? 'credit' : 'cash');
   const [paidText, setPaidText] = useState('');
-  const [date, setDate] = useState(todayISO());
+  const { date, setDate, carried } = useStartDate(data.ops);
   const [picker, setPicker] = useState<'item' | 'customer' | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -177,7 +179,7 @@ export function SaleScreen() {
 
         {lines.length === 0 && <EmptyLines />}
         <QuickAdd data={data} onAdd={add} />
-        <DateRow date={date} setDate={setDate} label="تاريخ الفاتورة" />
+        <DateRow date={date} setDate={setDate} label="تاريخ الفاتورة" carried={carried && !editing} />
         <LineEditor lines={lines} setLines={setLines} data={view} checkStock />
         <button className="btn btn-g" style={{ border: '2px dashed var(--ink)', background: 'transparent' }} onClick={() => setPicker('item')}>
           <Icon name="search" />
@@ -261,7 +263,7 @@ export function ReceiveScreen() {
   const draftId = params.get('draft');
   const [draft] = useState(() => (editing ? undefined : getDraft(draftId, 'receive')));
   const [lines, setLines] = useState<LineState[]>(() => (draft ? draftLines(draft.lines) : []));
-  const [date, setDate] = useState(() => draft?.date ?? todayISO());
+  const { date, setDate, carried } = useStartDate(data.ops, draft?.date);
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const total = linesTotalOf(lines);
@@ -299,13 +301,8 @@ export function ReceiveScreen() {
       <TopBar title={editing ? `تعديل الاستلام ${editing.docNo}` : 'استلام بضاعة من الشركة'} />
       <div className="page" style={{ paddingTop: 4 }}>
         {draft && <FromAssistant />}
-        <div className="card pad">
-          <label className="field">
-            <span className="lbl">تاريخ الاستلام</span>
-            <input className="inp num" type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} />
-          </label>
-          <div className="note blue">تزيد كمية الشاحنة، وتزيد مديونيتك للشركة بقيمة الاستلام نفسها.</div>
-        </div>
+        <DateRow date={date} setDate={setDate} label="تاريخ الاستلام" carried={carried && !editing} />
+        <div className="note blue">تزيد كمية الشاحنة، وتزيد مديونيتك للشركة بقيمة الاستلام نفسها.</div>
         {lines.length === 0 && <EmptyLines />}
         <QuickAdd data={data} onAdd={(id) => { const it = data.itemsById.get(id); if (it) setLines(addOrIncrement(lines, it)); }} />
         <LineEditor lines={lines} setLines={setLines} data={data} checkStock={false} />

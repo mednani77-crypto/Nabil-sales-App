@@ -16,6 +16,7 @@ import { CustomerPicker } from '../ui/pickers';
 import { DateRow, fmtBalance } from './LineForms';
 import { FromAssistant } from '../ui/FromAssistant';
 import { getDraft, markDraftSaved } from '../lib/assistant';
+import { useStartDate } from '../lib/carryDate';
 import { DuplicateWarning, fromDestination, MethodPicker, toDestination, usePhoto, type Method } from './MoneyTracking';
 import { useMoneyTracking } from '../hooks/useMoneyTracking';
 import { PhotoPicker } from '../ui/PhotoPicker';
@@ -50,7 +51,7 @@ export function CollectScreen() {
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const today = todayISO();
-  const [date, setDate] = useState(today);
+  const { date, setDate, carried } = useStartDate(data.ops);
   const trackingSetting = useMoneyTracking();
   // An edit keeps the way the original was counted; a new collection follows the setting.
   const track = editing ? Boolean(editing.track) : Boolean(trackingSetting);
@@ -163,7 +164,7 @@ export function CollectScreen() {
           <span style={{ fontSize: 13, color: 'var(--blue)', fontWeight: 600 }}>{customer ? 'تغيير' : 'اختيار'}</span>
         </button>
 
-        <DateRow date={date} setDate={setDate} label="تاريخ التحصيل" />
+        <DateRow date={date} setDate={setDate} label="تاريخ التحصيل" carried={carried && !editing} />
         <div className="card pad" style={{ gap: 12 }}>
           <ModeSwitch mode={gs.mode} setMode={(m) => gs.setMode(m)} />
           {byGoods ? (

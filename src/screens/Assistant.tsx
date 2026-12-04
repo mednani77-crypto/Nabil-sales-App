@@ -9,6 +9,7 @@ import { notices } from '../domain/notices';
 import { decompose } from '../domain/units';
 import { answerQuestion, buildRequest, FORM_PATH, planFrom, putDraft, type AssistantPlan, type LineDraft, type PlanContext } from '../lib/assistant';
 import { onBubbleLaunch } from '../lib/bubble';
+import { carriedDate } from '../lib/carryDate';
 import { ASK_ERROR_TEXT, askAssistant } from '../lib/assistantApi';
 import { fmtDate, todayISO } from '../lib/dates';
 import { BANK_LABEL, WALLET_LABEL } from '../lib/labels';
@@ -170,7 +171,7 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const ctx = (): PlanContext => ({ items: dataRef.current.itemsById, customers: dataRef.current.customersById, ops: dataRef.current.ops, today: todayISO(), tracking: trackRef.current });
+  const ctx = (): PlanContext => ({ items: dataRef.current.itemsById, customers: dataRef.current.customersById, ops: dataRef.current.ops, today: todayISO(), tracking: trackRef.current, defaultDate: carriedDate(dataRef.current.ops, todayISO(), Date.now()) });
 
   async function understand(said: string) {
     const t = said.trim();
