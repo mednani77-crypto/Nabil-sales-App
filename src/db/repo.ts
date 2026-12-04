@@ -1,7 +1,9 @@
+import { buildRedate } from '../domain/redate';
 import type { AppDB, Attachment } from './db';
 import { buildCompanyReturn, buildCompanyReturnDecision, buildCustomerReturn, buildStockCount, buildVoid, dependentsOf, type CustomerReturnDraft } from '../domain/stockOps';
-import { stockByItem } from '../domain/balances';
-import { buildCollection, type CollectionDraft } from '../domain/moneyOps';
+import { balances, stockByItem } from '../domain/balances';
+import { buildCollection, buildCompanyPayment, buildTransfer, type CollectionDraft } from '../domain/moneyOps';
+import { buildNoticeStatus } from '../domain/notices';
 import {
   buildOpening,
   buildReceive,
@@ -12,16 +14,24 @@ import {
   type SaleDraft,
 } from '../domain/operations';
 import { normaliseUnits } from '../domain/units';
-import type {
-  CollectionOp,
-  Customer,
-  Item,
-  Operation,
-  OpLine,
-  ReceiveOp,
-  SaleOp,
-  Unit,
-  VoidOp,
+import {
+  walletAccount,
+  WALLETS,
+  type CollectionOp,
+  type CompanyBank,
+  type CompanyPaymentOp,
+  type Customer,
+  type GoodsRef,
+  type Item,
+  type NoticeStatus,
+  type Operation,
+  type OpLine,
+  type ReceiveOp,
+  type SaleOp,
+  type TransferOp,
+  type Unit,
+  type VoidOp,
+  type WalletKey,
 } from '../domain/types';
 import { newId, todayISO } from '../lib/dates';
 
@@ -292,6 +302,69 @@ export async function saveCollection(db: AppDB, draft: CollectionDraft, date: st
   return op;
 }
 
+/* ---------- Money tracking (optional, Settings) ---------- */
+
+const TRACK_KEY = 'setting:moneyTracking';
+
+export async function getMoneyTracking(db: AppDB): Promise<boolean> {
+  return Boolean((await db.meta.get(TRACK_KEY))?.value);
+}
+
+export async function setMoneyTracking(db: AppDB, on: boolean) {
+  await db.meta.put({ key: TRACK_KEY, value: on });
+}
+
+export async function saveTransfer(db: AppDB, d: { from: WalletKey; to: WalletKey; amount: number }, date: string): Promise<TransferOp> {
+  const device = await getDevice(db);
+  return db.transaction('rw', db.operations, async () => {
+    const op = unwrap(buildTransfer(d, balances(await db.operations.toArray()), { id: newId(), date, createdAt: stamp(), deviceId: device.id }));
+    await db.operations.add(op);
+    return op;
+  });
+}
+
+export async function saveCompanyPayment(
+  db: AppDB,
+  d: { source: WalletKey; bank: CompanyBank; amount: number; ref?: string; goods?: GoodsRef },
+  date: string,
+): Promise<CompanyPaymentOp> {
+  const device = await getDevice(db);
+  return db.transaction('rw', db.operations, async () => {
+    const op = unwrap(buildCompanyPayment(d, balances(await db.operations.toArray()), { id: newId(), date, createdAt: stamp(), deviceId: device.id }));
+    await db.operations.add(op);
+    return op;
+  });
+}
+
+export async function saveNoticeStatus(db: AppDB, targetOpId: string, status: NoticeStatus) {
+  const device = await getDevice(db);
+  return db.transaction('rw', db.operations, async () => {
+    const ops = await db.operations.toArray();
+    const op = unwrap(buildNoticeStatus(targetOpId, status, ops, { id: newId(), date: todayISO(), createdAt: stamp(), deviceId: device.id }));
+    await db.operations.add(op);
+    return op;
+  });
+}
+
+/** Turning money tracking off while Nabil still holds money in his wallets: count that money as
+ *  paid to the company (one confirmed payment per wallet), so nothing is left hidden. */
+export async function settleWalletsToCompany(db: AppDB, date: string) {
+  const device = await getDevice(db);
+  return db.transaction('rw', db.operations, async () => {
+    const ops = await db.operations.toArray();
+    const bal = balances(ops);
+    const out: Operation[] = [];
+    for (const w of WALLETS) {
+      const amount = bal.get(walletAccount(w)) ?? 0;
+      if (amount <= 0) continue;
+      const pay = unwrap(buildCompanyPayment({ source: w, bank: 'cbe', amount, ref: 'تسوية عند إيقاف تتبع المال' }, bal, { id: newId(), date, createdAt: stamp(), deviceId: device.id }));
+      out.push(pay, unwrap(buildNoticeStatus(pay.id, 'confirmed', [...ops, pay], { id: newId(), date, createdAt: stamp(), deviceId: device.id })));
+    }
+    await db.operations.bulkAdd(out);
+    return out.length / 2;
+  });
+}
+
 export async function addAttachment(db: AppDB, opId: string, blob: Blob) {
   const a: Attachment = { id: newId(), opId, blob, mime: blob.type || 'image/jpeg', createdAt: stamp() };
   await db.attachments.add(a);
@@ -305,13 +378,13 @@ export async function latestAttachment(db: AppDB, opId: string): Promise<Attachm
 
 /* ---------- Phase 4: returns, stock count, void ---------- */
 
-async function ctxFor(db: AppDB) {
+async function ctxFor(db: AppDB, date = todayISO()) {
   const device = await getDevice(db);
-  return { device, ctx: { id: newId(), date: todayISO(), createdAt: stamp(), deviceId: device.id } };
+  return { device, ctx: { id: newId(), date, createdAt: stamp(), deviceId: device.id } };
 }
 
-export async function saveCustomerReturn(db: AppDB, d: CustomerReturnDraft) {
-  const { ctx } = await ctxFor(db);
+export async function saveCustomerReturn(db: AppDB, d: CustomerReturnDraft, date?: string) {
+  const { ctx } = await ctxFor(db, date);
   return db.transaction('rw', [db.operations, db.items], async () => {
     const op = unwrap(buildCustomerReturn(d, await itemsMap(db), await db.operations.toArray(), ctx));
     await db.operations.add(op);
@@ -319,8 +392,8 @@ export async function saveCustomerReturn(db: AppDB, d: CustomerReturnDraft) {
   });
 }
 
-export async function saveCompanyReturn(db: AppDB, d: { lines: DraftLine[]; reason: string }) {
-  const { device, ctx } = await ctxFor(db);
+export async function saveCompanyReturn(db: AppDB, d: { lines: DraftLine[]; reason: string }, date?: string) {
+  const { device, ctx } = await ctxFor(db, date);
   return db.transaction('rw', [db.operations, db.items, db.meta], async () => {
     const seq = await nextCounter(db, 'rc');
     const op = unwrap(buildCompanyReturn(d, await itemsMap(db), await db.operations.toArray(), { ...ctx, docNo: `RC-${device.code}${String(seq).padStart(4, '0')}` }));
@@ -338,12 +411,26 @@ export async function saveCompanyReturnDecision(db: AppDB, targetOpId: string, d
   });
 }
 
-export async function saveStockCount(db: AppDB, counts: { itemId: string; actual: number; reason?: string }[]) {
-  const { ctx } = await ctxFor(db);
+export async function saveStockCount(db: AppDB, counts: { itemId: string; actual: number; reason?: string }[], date?: string) {
+  const { ctx } = await ctxFor(db, date);
   return db.transaction('rw', [db.operations, db.items], async () => {
     const op = unwrap(buildStockCount(counts, await itemsMap(db), await db.operations.toArray(), ctx));
     await db.operations.add(op);
     return op;
+  });
+}
+
+/** Move a saved operation to another date (void + identical copy; see domain/redate). The photo of
+ *  a bank transfer stays with it. Returns the operation as it now is. */
+export async function changeOpDate(db: AppDB, opId: string, date: string): Promise<Operation> {
+  const device = await getDevice(db);
+  return db.transaction('rw', [db.operations, db.attachments], async () => {
+    const ops = await db.operations.toArray();
+    const out = unwrap(buildRedate(opId, date, todayISO(), ops, () => ({ id: newId(), date: todayISO(), createdAt: stamp(), deviceId: device.id })));
+    await db.operations.bulkAdd(out);
+    const moved = out.find((o) => o.type !== 'void' && o.type !== 'noticeStatus' && o.type !== 'companyReturnDecision')!;
+    for (const a of await db.attachments.where('opId').equals(opId).toArray()) await db.attachments.add({ ...a, id: newId(), opId: moved.id });
+    return moved;
   });
 }
 
