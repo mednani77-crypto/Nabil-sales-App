@@ -28,6 +28,9 @@ function check<T>(r: { data: T | null; error: { message: string } | null }): T {
 }
 
 /**
+ * Rows are keyed by (owner, id): the same id may exist in two accounts (e.g. data copied from one
+ * profile to another on the phone), and each account keeps its own row (migration 0005).
+ *
  * userId: the signed-in account. ownerId: whose data is downloaded — the same account normally,
  * another one in manager view. Every read is filtered by owner, so the rows a manager may also see
  * never leak into his own account's database (and are never pushed back as his).
@@ -46,8 +49,8 @@ export function supabaseTransport(sb: SupabaseClient, userId: string, ownerId: s
     },
 
     async pushOps(ops: Operation[]) {
-      const rows = ops.map((o) => ({ id: o.id, device_id: o.deviceId, type: o.type, op_date: o.date, created_at: o.createdAt, payload: o }));
-      check(await sb.from('operations').upsert(rows, { onConflict: 'id', ignoreDuplicates: true }));
+      const rows = ops.map((o) => ({ owner: userId, id: o.id, device_id: o.deviceId, type: o.type, op_date: o.date, created_at: o.createdAt, payload: o }));
+      check(await sb.from('operations').upsert(rows, { onConflict: 'owner,id', ignoreDuplicates: true }));
     },
 
     async pullOps(afterSeq, limit): Promise<RemoteOp[]> {
@@ -56,7 +59,7 @@ export function supabaseTransport(sb: SupabaseClient, userId: string, ownerId: s
     },
 
     async pushMaster<T>(table: MasterTable, rows: MasterRow<T>[]) {
-      check(await sb.from(table).upsert(rows.map((r) => ({ id: r.id, payload: r.payload, updated_at: r.updatedAt })), { onConflict: 'id' }));
+      check(await sb.from(table).upsert(rows.map((r) => ({ owner: userId, id: r.id, payload: r.payload, updated_at: r.updatedAt })), { onConflict: 'owner,id' }));
     },
 
     async pullMaster<T>(table: MasterTable, afterSeq: number, limit: number): Promise<RemoteMaster<T>[]> {
@@ -68,7 +71,7 @@ export function supabaseTransport(sb: SupabaseClient, userId: string, ownerId: s
       const path = `${userId}/${a.opId}/${a.id}.jpg`;
       const up = await sb.storage.from('attachments').upload(path, a.blob, { contentType: a.mime, upsert: false });
       if (up.error && !/exists|duplicate/i.test(up.error.message)) throw new Error(up.error.message);
-      check(await sb.from('attachments').upsert({ id: a.id, op_id: a.opId, path, mime: a.mime, created_at: a.createdAt }, { onConflict: 'id', ignoreDuplicates: true }));
+      check(await sb.from('attachments').upsert({ owner: userId, id: a.id, op_id: a.opId, path, mime: a.mime, created_at: a.createdAt }, { onConflict: 'owner,id', ignoreDuplicates: true }));
     },
 
     async pullAttachments(afterSeq, limit): Promise<RemoteAttachment[]> {

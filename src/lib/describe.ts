@@ -1,11 +1,15 @@
+import { BANK_LABEL, WALLET_LABEL } from './labels';
 import { goodsLabel } from '../domain/goods';
-import type { Customer, Operation, Posting } from '../domain/types';
+import type { Customer, Operation, PayDestination, Posting } from '../domain/types';
 
-/** Arabic description of one posting line in a ledger (customer or company account). */
+/** Arabic description of one posting line in a ledger (customer, company or wallet account). */
 export function describePosting(p: Posting, op: Operation | undefined, customers?: Map<string, Customer>): string {
   if (!op) return '';
   const cname = (id: string | null | undefined) => (id ? customers?.get(id)?.name ?? 'عميل' : 'بيع نقدي');
+  const ref = (r?: string) => (r ? ` · ${r}` : '');
   const onCustomer = p.account.startsWith('customer');
+  const onWallet = p.account.startsWith('wallet');
+  const where = (d: PayDestination | null) => (d ? (d.kind === 'wallet' ? WALLET_LABEL[d.wallet] : `${BANK_LABEL[d.bank]} (الشركة)`) : '');
 
   switch (op.type) {
     case 'opening':
@@ -14,20 +18,34 @@ export function describePosting(p: Posting, op: Operation | undefined, customers
       return `استلام بضاعة ${op.docNo}`;
     case 'sale':
       if (onCustomer && p.debit > 0) return `فاتورة بيع ${op.docNo}`;
+      if (op.track) {
+        if (p.account === 'company') return `تحويل مباشر من ${cname(op.customerId)} · ${where(op.destination)} · ${op.docNo}`;
+        if (onWallet) return `فاتورة ${op.docNo} · ${cname(op.customerId)}`;
+        return `دفعة مع الفاتورة ${op.docNo} · ${where(op.destination)}`;
+      }
       if (onCustomer) return `دفعة مع الفاتورة ${op.docNo}`;
       return `${op.customerId ? `دفعة من ${cname(op.customerId)}` : 'بيع نقدي'} · ${op.docNo}`;
     case 'collection': {
       const g = op.goods ? ` · ${goodsLabel(op.goods)}` : '';
+      if (op.track) {
+        if (onCustomer) return `تحصيل${g} · ${where(op.destination)}${ref(op.ref)}`;
+        if (onWallet) return `تحصيل من ${cname(op.customerId)}${g}`;
+        return `تحويل مباشر من ${cname(op.customerId)}${g} · ${op.destination.kind === 'company' ? BANK_LABEL[op.destination.bank] : ''}${ref(op.ref)}`;
+      }
       if (onCustomer) return `تحصيل${g}`;
       return `تحصيل من ${cname(op.customerId)}${g}`;
     }
     case 'transfer':
-      return 'تحويل بين المحافظ (قديم)';
-    case 'companyPayment':
-      return 'سداد للشركة (قديم — لم يعد يُحتسب)';
+      return p.credit > 0 ? `تحويل إلى ${WALLET_LABEL[op.to]}` : `تحويل من ${WALLET_LABEL[op.from]}`;
+    case 'companyPayment': {
+      const g = op.goods ? ` · ${goodsLabel(op.goods)}` : '';
+      if (onWallet) return `سداد للشركة${g} · ${BANK_LABEL[op.bank]}${ref(op.ref)}`;
+      return `سداد من ${WALLET_LABEL[op.source]}${g} · ${BANK_LABEL[op.bank]}${ref(op.ref)}`;
+    }
     case 'noticeStatus':
       return '';
     case 'customerReturn':
+      if (onWallet) return `رد مبلغ مرتجع · ${cname(op.customerId)}`;
       if (p.account === 'company') return `رد مبلغ مرتجع نقدًا · ${cname(op.customerId)}`;
       if (p.debit > 0) return 'رد المبلغ نقدًا';
       return `مرتجع بضاعة${op.condition === 'damaged' ? ' (تالف)' : ''} · ${op.lines.map((l) => l.itemName).join('، ')}`;
@@ -54,9 +72,9 @@ export function opLabel(op: Operation): string {
     case 'collection':
       return op.goods ? `تحصيل ${goodsLabel(op.goods)}` : 'تحصيل من عميل';
     case 'transfer':
-      return 'تحويل بين المحافظ (قديم)';
+      return op.track ? `تحويل من ${WALLET_LABEL[op.from]} إلى ${WALLET_LABEL[op.to]}` : 'تحويل بين المحافظ (قديم)';
     case 'companyPayment':
-      return 'سداد للشركة (قديم — لم يعد يُحتسب)';
+      return op.track ? `سداد للشركة · ${BANK_LABEL[op.bank]}` : 'سداد للشركة (قديم — لم يعد يُحتسب)';
     case 'noticeStatus':
       return 'تحديث حالة إشعار';
     case 'customerReturn':

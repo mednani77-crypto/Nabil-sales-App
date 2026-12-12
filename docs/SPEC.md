@@ -32,8 +32,9 @@ no salary, no forced day close.
    an item's price later never changes history.
 5. **Prices are free.** Nabil types any price; the app only *suggests* the last price used.
    No price locks, no min/max.
-6. **Money from customers pays the company at once** (owner's decision, Dec 2026, replacing the
-   wallets / payment-to-company / bank-notice design of phases 2–3). The paid part of a sale and every
+6. **Money from customers pays the company at once — unless money tracking is on** (owner's
+   decisions, Dec 2026). Money tracking (Settings) brings back the wallets / payment-to-company /
+   bank-notice design of phases 2–3 for operations recorded while it is on (`track: true`). The paid part of a sale and every
    collection credit the customer (if any) and the company account in the same operation, however
    the money arrived. Nabil's company debt = goods received − money received from customers −
    company-accepted returns. If he sells above the company price, the difference also lowers the debt.
@@ -111,8 +112,21 @@ The temporary customer can be renamed later; its id never changes.
    `VITE_SUPABASE_ANON_KEY` (public by design; RLS protects the data). The APK build picks them up.
 3. After Nabil creates his account, turn off public sign-ups in Supabase Auth settings.
 
+## 7b. Voice assistant (phase 7d)
+
+- `supabase/functions/assistant/` (Deno): `index.ts` checks the user (verify_jwt + `getUser`), counts
+  the call (`assistant_bump`, migration `0003`, default 200 a day per account, `ASSISTANT_DAILY_LIMIT`),
+  and calls Claude (`ASSISTANT_MODEL`, default `claude-sonnet-5-5`); `prompt.ts` holds the instructions
+  and the `interpret` tool schema. Secret `ANTHROPIC_API_KEY` is set in the Supabase dashboard only.
+- Claude Sonnet 5.5 rejects forced tool choice, and structured outputs reject this schema as too
+  complex, so the schema goes in the (cached) instructions and Claude answers plain JSON
+  (API version `2026-10-21`, `thinking: between_tools`, effort low, 30 s timeout). About 1–2.5 s.
+- The model only proposes. `planFrom` drops unknown ids, converts birr to santim, keeps quantities whole
+  (half a carton → pieces), and the form shows "جهّزها المساعد — راجعها ثم احفظ". A saved draft cannot be
+  opened a second time from the assistant.
+
 ### Manager view (phase 7c)
-- `supabase/migrations/0003_manager_view.sql` adds `account_viewers (owner, viewer, label)` and
+- `supabase/migrations/0004_manager_view.sql` adds `account_viewers (owner, viewer, label)` and
   **select-only** policies so a viewer can read the owner's operations, items, customers, photos and
   reset epoch. Writes still go through the owner-only policies, so a viewer can never change data.
 - Grants are added by the project owner in the SQL editor (the app cannot grant):
@@ -122,6 +136,12 @@ The temporary customer can be renamed later; its id never changes.
   that syncs with `pullOnly` (download only). Entry forms, edit/delete buttons and every repo write
   are blocked there; a blue bar on every screen says whose data it is, with «رجوع لحسابي».
 - Every pull is filtered by `owner`, so rows a manager may see never enter his own account's database.
+
+### Row keys (migration 0005)
+- `operations`, `items`, `customers` and `attachments` are keyed by `(owner, id)`, and the app upserts
+  with `on_conflict=owner,id`. Data copied between profiles on one phone keeps its ids; before this,
+  uploading such a row hit the other account's row, row security refused the update and the whole
+  sync stopped. Now each account keeps its own copy.
 
 ## 8. Statements and reports (phase 6)
 
@@ -147,7 +167,10 @@ The temporary customer can be renamed later; its id never changes.
 | 7 | Two-week parallel run with Nabil's paper notebook | in progress |
 | 7a | Nabil's simplification (Dec 2026): money from customers pays the company; wallets, payments to the company and notices removed; delete/edit anything; edit customers and items | done |
 | 7b | Several accounts on one phone (separate local database + sign-in per profile; a profile stays tied to one cloud account), date on new sales and collections | done |
-| 7c | Manager view: a manager account opens a rep's account read-only (all screens, reports, statements) | in review |
+| 7c | Money tracking back as an option (Settings, per profile): wallets, transfers, payments to the company, bank notices; `track` flag per operation so switching never changes past figures; turning off can settle the wallets | in review |
+| 7d | Voice assistant: a floating, draggable bubble on every screen (and, if turned on in Settings, over other apps: Android `BubbleService` + `BubblePlugin`, needs "display over other apps") opens the assistant sheet and listens until Nabil taps stop (own `SpeechPlugin` restarts Android's recogniser after each pause; Web Speech in a browser) or typing → edge function `assistant` (Claude, structured JSON answer, key only in Supabase secrets, signed-in users only, daily cap per account) → the app checks ids and numbers (`src/lib/assistant.ts`) and opens the normal screen filled in for review — sale, collection (wallet or company bank, reference), receive, transfer, payment to the company, customer and company returns, stock count — or asks one tap to confirm a bank notice sent/confirmed or a new customer, or opens any page (statement, invoice to edit or delete…); questions (balances, stock, today's sales and receipts, wallets, notices, late customers) answered from the app's own figures. Never saves by itself | in review |
+| 7e | Dates everywhere: every new operation (sale, receive, collection, transfer, payment to the company, returns, count) has a date, starting on the date of the last one added (while entering a past month), highlighted, with an «اليوم» chip; back to today on a new working day or after 12 h (`src/lib/carryDate.ts`). Any saved operation can be moved to another date from its page (`domain/redate.ts`: void + identical copy; a company return's decision and a bank notice's status move with it). The assistant uses the carried date when none is said | in review |
+| 7f | Manager view: a manager account opens a rep's account read-only (all screens, reports, statements) | in review |
 
 ## 10. Definition of done for every phase
 
