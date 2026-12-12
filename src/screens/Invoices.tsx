@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useData } from '../hooks/useData';
+import { isViewOnly } from '../db/profiles';
 import { fmtMoney } from '../domain/money';
 import { linesTotal } from '../domain/postings';
 import { liveOps, voidedIds } from '../domain/balances';
@@ -146,7 +147,7 @@ export function InvoiceDetailScreen() {
           </>
         )}
         {voided.has(s.id) && <div className="note red">هذه الفاتورة محذوفة — لا تُحتسب في أي رصيد.</div>}
-        {done && (
+        {done && !isViewOnly() && (
           <>
             <button className="btn btn-p" style={{ minHeight: 56 }} onClick={() => nav('/sale', { replace: true })}>
               <Icon name="plus" />

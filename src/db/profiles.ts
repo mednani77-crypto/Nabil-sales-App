@@ -10,6 +10,10 @@ export interface Profile {
   /** Cloud account this profile synced with last (shown in the list). */
   email?: string;
   createdAt: string;
+  /** Manager view: this profile shows another account's data, read-only. */
+  viewOf?: { ownerId: string; label: string };
+  /** Uses the sign-in of this other profile (the manager's) instead of its own. */
+  authFrom?: string;
 }
 
 const LIST_KEY = 'nabil.profiles';
@@ -62,7 +66,27 @@ export function activeProfile(): Profile {
 
 /** The main profile keeps the original database and sign-in, so nothing changes for it. */
 export const dbNameFor = (id: string) => (id === MAIN_ID ? 'nabil-sales' : `nabil-sales-${id}`);
-export const authKeyFor = (id: string) => (id === MAIN_ID ? undefined : `nabil-auth-${id}`);
+const ownAuthKey = (id: string) => (id === MAIN_ID ? undefined : `nabil-auth-${id}`);
+/** A view-only profile shares the sign-in of the profile it was opened from. */
+export const authKeyFor = (id: string) => {
+  const from = listProfiles().find((p) => p.id === id)?.authFrom;
+  return ownAuthKey(from ?? id);
+};
+
+/** True when the open profile only shows someone else's data (manager view). */
+export const isViewOnly = () => Boolean(activeProfile().viewOf);
+
+/** The view-only profile for this owner opened from this sign-in, made once and then reused. */
+export function viewerProfile(ownerId: string, label: string, authFrom: string, now: string): Profile {
+  const found = listProfiles().find((p) => p.viewOf?.ownerId === ownerId && p.authFrom === authFrom);
+  if (found) {
+    if (found.viewOf!.label !== label) save({ ...found, viewOf: { ownerId, label } });
+    return found;
+  }
+  const p: Profile = { id: 'v' + Math.random().toString(36).slice(2, 9), name: `عرض: ${label}`, createdAt: now, viewOf: { ownerId, label }, authFrom };
+  save(p);
+  return p;
+}
 
 function save(p: Profile) {
   const list = read().filter((x) => x.id !== p.id);
@@ -104,9 +128,11 @@ export function switchProfile(id: string) {
 /** Remove a profile from this phone (its local data and sign-in). Cloud data is not touched. */
 export async function removeProfile(id: string) {
   if (id === MAIN_ID || id === activeProfile().id) throw new Error('لا يمكن حذف هذا الحساب من هنا');
+  const p = listProfiles().find((x) => x.id === id);
   await Dexie.delete(dbNameFor(id));
   try {
-    const k = authKeyFor(id);
+    // A view-only profile borrows another profile's sign-in: leave that one alone.
+    const k = p?.authFrom ? undefined : ownAuthKey(id);
     if (k) store()?.removeItem(k);
   } catch {
     /* ignore */

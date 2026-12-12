@@ -7,11 +7,11 @@ import { Share } from '@capacitor/share';
 import { db } from '../db/db';
 import { buildBackup, restoreBackup } from '../db/backup';
 import { getDevice, resetAll } from '../db/repo';
-import { activeProfile, addProfile, listProfiles, MAIN_ID, removeProfile, renameProfile, switchProfile, type Profile } from '../db/profiles';
+import { activeProfile, addProfile, listProfiles, MAIN_ID, removeProfile, renameProfile, switchProfile, viewerProfile, type Profile } from '../db/profiles';
 import { loadDemo } from '../db/seed';
 import { fmtDate, fmtTime, todayISO } from '../lib/dates';
 import { resetAccountEverywhere, syncNow, useSyncStatus } from '../sync/service';
-import { supabase } from '../sync/supabase';
+import { supabase, viewableAccounts } from '../sync/supabase';
 import { Icon } from '../ui/Icon';
 import { TopBar, useToast } from '../ui/kit';
 import { PinPad, setPin, usePinEnabled } from '../ui/Lock';
@@ -27,6 +27,7 @@ export function SettingsScreen() {
     getDevice(db).then(setDevice);
   }, []);
   const counts = useLiveQuery(async () => ({ ops: await db.operations.count(), items: await db.items.count(), customers: await db.customers.count() }), []);
+  const view = activeProfile().viewOf;
 
   async function demo() {
     if (counts && counts.ops > 0 && !window.confirm('سيُستبدل كل ما على هذا الجهاز ببيانات تجريبية. متابعة؟')) return;
@@ -62,10 +63,27 @@ export function SettingsScreen() {
     nav('/');
   }
 
+  if (view) {
+    return (
+      <div className="anim">
+        <TopBar title="الإعدادات" />
+        <div className="page" style={{ paddingTop: 4 }}>
+          <ViewOnlyCard label={view.label} />
+          <ProfilesCard />
+          <LockCard />
+          <span className="sub num" style={{ padding: '0 4px' }}>
+            عمليات: {counts?.ops ?? 0} · أصناف: {counts?.items ?? 0} · عملاء: {counts?.customers ?? 0}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="anim">
       <TopBar title="الإعدادات" />
       <div className="page" style={{ paddingTop: 4 }}>
+        <ManagerCard />
         <ProfilesCard />
         <SyncCard />
         <LockCard />
@@ -82,6 +100,72 @@ export function SettingsScreen() {
         {signedIn && <span className="sub" style={{ padding: '0 4px', fontSize: 12.5 }}>البيانات التجريبية متاحة فقط بدون تسجيل دخول، حتى لا تُرفع إلى حسابك.</span>}
         <button className="btn btn-g" style={{ color: 'var(--red)' }} disabled={busy} onClick={wipe}>{signedIn ? 'حذف كل البيانات (الجهاز والسحابة)' : 'حذف كل البيانات من هذا الجهاز'}</button>
         <div className="note amber">للتجربة فقط قبل بدء العمل الحقيقي. بعد بدء الاستخدام الفعلي سيُزال هذان الزران.</div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Manager view ---------------- */
+
+/** Accounts this sign-in may view (granted on the server). Shown only when there is at least one,
+ *  so a rep never sees it. Tapping one opens that account's data read-only. */
+function ManagerCard() {
+  const st = useSyncStatus();
+  const userId = st.session?.user.id;
+  const [list, setList] = useState<{ ownerId: string; label: string }[]>([]);
+  useEffect(() => {
+    const sb = supabase();
+    if (!sb || !userId || !st.online) return;
+    let alive = true;
+    viewableAccounts(sb, userId).then((l) => alive && setList(l));
+    return () => {
+      alive = false;
+    };
+  }, [userId, st.online]);
+  if (!userId || !list.length) return null;
+  const from = activeProfile().id;
+  return (
+    <div className="card pad" style={{ gap: 10 }}>
+      <b>حسابات المندوبين (للمدير)</b>
+      <span className="sub" style={{ fontSize: 12.5 }}>اضغط على الحساب لترى كل بياناته: المخزون والفواتير والعملاء وحساب الشركة والتقارير. للعرض فقط، لا يتغيّر شيء عنده.</span>
+      {list.map((a) => (
+        <button
+          key={a.ownerId}
+          className="lrow"
+          style={{ border: 0, borderRadius: 14, background: 'var(--blue-soft)', width: '100%', textAlign: 'right', cursor: 'pointer' }}
+          onClick={() => switchProfile(viewerProfile(a.ownerId, a.label, from, new Date().toISOString()).id)}
+        >
+          <span className="avatar" style={{ background: '#fff', color: 'var(--blue)' }}><Icon name="eye" /></span>
+          <span className="grow"><span className="name">{a.label}</span><span className="meta">عرض البيانات</span></span>
+          <Icon name="chevron" small style={{ color: 'var(--blue)' }} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Status of the read-only copy, a refresh button and the way back. */
+function ViewOnlyCard({ label }: { label: string }) {
+  const toast = useToast();
+  const st = useSyncStatus();
+  const back = activeProfile().authFrom;
+  return (
+    <div className="card pad" style={{ gap: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <span className="avatar" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Icon name="eye" /></span>
+        <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <b>تشاهد حساب {label}</b>
+          <span className="sub num" style={{ fontSize: 12.5 }}>
+            للعرض فقط
+            {st.lastAt ? ` · آخر تحديث ${fmtDate(st.lastAt.slice(0, 10)) === fmtDate(todayISO()) ? 'اليوم' : fmtDate(st.lastAt.slice(0, 10))} ${fmtTime(st.lastAt)}` : ''}
+          </span>
+        </span>
+      </div>
+      {!st.session && <div className="note amber">انتهى تسجيل دخولك. ارجع لحسابك وسجّل الدخول، ثم افتح {label} من جديد.</div>}
+      {st.lastError && <div className="note red">{st.lastError}</div>}
+      <div className="grid2" style={{ gap: 8 }}>
+        <button className="btn btn-g" disabled={st.running || !st.online || !st.session} onClick={() => syncNow().then(() => toast('حُدّثت البيانات'))}>تحديث الآن</button>
+        {back && <button className="btn btn-d" onClick={() => switchProfile(back)}>رجوع لحسابي</button>}
       </div>
     </div>
   );
@@ -119,7 +203,7 @@ function ProfilesCard() {
           <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 14, background: on ? 'var(--teal-soft)' : 'var(--soft)' }}>
             <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
               <b style={{ fontSize: 14.5 }}>{p.name}</b>
-              <span className="sub" style={{ fontSize: 12, direction: 'ltr', textAlign: 'right' }}>{p.email ?? 'لم يُربط ببريد بعد'}</span>
+              <span className="sub" style={{ fontSize: 12, direction: 'ltr', textAlign: 'right' }}>{p.viewOf ? 'للعرض فقط' : p.email ?? 'لم يُربط ببريد بعد'}</span>
             </span>
             {on ? <span className="pill teal">مفتوح الآن</span> : <button className="chip on" onClick={() => switchProfile(p.id)}>فتح</button>}
             <button className="icbtn" aria-label={`تعديل ${p.name}`} onClick={() => { setEdit(p); setName(p.name); }} style={{ width: 40, height: 40 }}>

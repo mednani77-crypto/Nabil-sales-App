@@ -14,8 +14,35 @@ import { useEffect } from 'react';
 import { ReportsScreen } from './screens/Reports';
 import { LockGate } from './ui/Lock';
 import { startSyncLoop } from './sync/service';
+import { activeProfile, isViewOnly, switchProfile } from './db/profiles';
 
 const FORM_ROUTES = ['/sale', '/receive', '/collect', '/returns', '/count', '/opening', '/reports'];
+/** Entry forms: closed in manager view (it shows another account's data, read-only). */
+const ENTRY_ROUTES = ['/sale', '/receive', '/collect', '/count', '/opening'];
+
+/** Manager view: a strip on every screen says whose data this is, with the way back. */
+function ViewOnlyBar() {
+  const p = activeProfile();
+  if (!p.viewOf) return null;
+  return (
+    <div className="viewbar" role="status">
+      <Icon name="eye" small />
+      <span className="grow">عرض فقط: حساب {p.viewOf.label}</span>
+      {p.authFrom && <button className="chip" onClick={() => switchProfile(p.authFrom!)}>رجوع لحسابي</button>}
+    </div>
+  );
+}
+
+function ViewOnlyBlocked() {
+  const nav = useNavigate();
+  return (
+    <div className="page anim" style={{ paddingTop: 40, gap: 14 }}>
+      <h1 className="title" style={{ fontSize: 22 }}>هذا الحساب للعرض فقط</h1>
+      <p className="sub" style={{ fontSize: 15, lineHeight: 1.7 }}>تشاهد بيانات {activeProfile().viewOf?.label} كما هي، ولا يمكن إضافة عمليات أو تعديلها من هنا.</p>
+      <button className="btn btn-p" onClick={() => nav('/', { replace: true })}>الرئيسية</button>
+    </div>
+  );
+}
 
 function Shell() {
   const { pathname, search } = useLocation();
@@ -26,9 +53,14 @@ function Shell() {
     return true;
   });
   const showNav = !FORM_ROUTES.includes(pathname) && !search.includes('done=1');
+  const viewOnly = isViewOnly();
   return (
     <div className="app">
+      <ViewOnlyBar />
       <main className="main">
+        {viewOnly && ENTRY_ROUTES.includes(pathname) ? (
+          <ViewOnlyBlocked />
+        ) : (
         <Routes>
           <Route path="/" element={<HomeScreen />} />
           <Route path="/truck" element={<TruckScreen />} />
@@ -50,6 +82,7 @@ function Shell() {
           <Route path="/settings" element={<SettingsScreen />} />
           <Route path="*" element={<HomeScreen />} />
         </Routes>
+        )}
       </main>
       {showNav && (
         <nav className="nav" aria-label="التنقل الرئيسي">
@@ -61,12 +94,19 @@ function Shell() {
             <Icon name="truck" />
             الشاحنة
           </NavLink>
-          <NavLink to="/sale" className="fab" aria-label="بيع جديد">
-            <span className="c">
-              <Icon name="plus" style={{ width: 30, height: 30, strokeWidth: 2.4 }} />
-            </span>
-            بيع جديد
-          </NavLink>
+          {viewOnly ? (
+            <NavLink to="/invoices">
+              <Icon name="file" />
+              الفواتير
+            </NavLink>
+          ) : (
+            <NavLink to="/sale" className="fab" aria-label="بيع جديد">
+              <span className="c">
+                <Icon name="plus" style={{ width: 30, height: 30, strokeWidth: 2.4 }} />
+              </span>
+              بيع جديد
+            </NavLink>
+          )}
           <NavLink to="/customers">
             <Icon name="users" />
             العملاء

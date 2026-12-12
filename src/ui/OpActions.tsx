@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { db } from '../db/db';
+import { isViewOnly } from '../db/profiles';
 import { DomainError, saveVoid } from '../db/repo';
 import { voidedIds } from '../domain/balances';
 import { canVoid } from '../domain/stockOps';
@@ -31,7 +32,7 @@ export function OpActions({ op, data, after }: { op: Operation; data: AppData; a
   const toast = useToast();
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
-  if (voidedIds(data.ops).has(op.id) || canVoid(op, data.ops)) return null;
+  if (isViewOnly() || voidedIds(data.ops).has(op.id) || canVoid(op, data.ops)) return null;
   const edit = editPath(op);
   const deps = op.type === 'companyReturn' && data.ops.some((o) => o.type === 'companyReturnDecision' && o.targetOpId === op.id);
 

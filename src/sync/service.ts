@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { db } from '../db/db';
-import { activeProfile, setProfileEmail } from '../db/profiles';
+import { activeProfile, isViewOnly, setProfileEmail } from '../db/profiles';
 import { bindAccount, pendingCount, resetEverywhere, syncOnce } from './engine';
 import { supabase, supabaseTransport, syncConfigured } from './supabase';
 
@@ -35,8 +35,11 @@ export async function syncNow(): Promise<void> {
     if (!bind.ok) {
       throw new Error(`هذا الحساب على الهاتف مرتبط بالبريد ${bind.boundEmail ?? 'الآخر'}. اخرج وادخل به، أو افتح حسابًا جديدًا في الإعدادات لهذا البريد.`);
     }
-    setProfileEmail(activeProfile().id, data.session.user.email);
-    const r = await syncOnce(db, supabaseTransport(sb, data.session.user.id), /android/i.test(navigator.userAgent) ? 'هاتف' : 'كمبيوتر');
+    const view = activeProfile().viewOf;
+    if (!view) setProfileEmail(activeProfile().id, data.session.user.email);
+    // Manager view: download the viewed account's data only; nothing is ever uploaded from here.
+    const t = supabaseTransport(sb, data.session.user.id, view?.ownerId);
+    const r = await syncOnce(db, t, /android/i.test(navigator.userAgent) ? 'هاتف' : 'كمبيوتر', { pullOnly: Boolean(view) });
     lastResult = { ok: true, message: `رُفعت ${r.pushedOps + r.pushedFiles} ونُزّلت ${r.pulledOps + r.pulledFiles + r.pulledMaster}`, at: new Date().toISOString() };
   } catch (e) {
     const message = (e as Error).message || 'خطأ غير معروف';
@@ -57,6 +60,7 @@ export async function syncNow(): Promise<void> {
 export async function resetAccountEverywhere(): Promise<void> {
   const sb = supabase();
   if (!sb) throw new Error('المزامنة غير مفعّلة');
+  if (isViewOnly()) throw new Error('هذا الحساب للعرض فقط');
   if (!navigator.onLine) throw new Error('لا يوجد اتصال بالإنترنت');
   const { data } = await sb.auth.getSession();
   if (!data.session) throw new Error('لم تسجّل الدخول');

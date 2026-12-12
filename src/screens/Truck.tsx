@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { db } from '../db/db';
+import { isViewOnly } from '../db/profiles';
 import { deleteItem, DomainError, updateItem } from '../db/repo';
 import { useData } from '../hooks/useData';
 import { movesOfItem } from '../domain/balances';
@@ -37,12 +38,14 @@ export function TruckScreen() {
         <Stat n={open} l="عبوة مفتوحة" />
         <Stat n={low} l="منخفض" />
       </div>
-      <div className="hs">
-        <Link className="chip on" to="/receive"><Icon name="plus" small />استلام بضاعة</Link>
-        <Link className="chip" to="/count">جرد وتصحيح</Link>
-        <Link className="chip" to="/returns?tab=co">مرتجع للشركة</Link>
-        <button className="chip" onClick={() => setNewItem(true)}>صنف جديد</button>
-      </div>
+      {!isViewOnly() && (
+        <div className="hs">
+          <Link className="chip on" to="/receive"><Icon name="plus" small />استلام بضاعة</Link>
+          <Link className="chip" to="/count">جرد وتصحيح</Link>
+          <Link className="chip" to="/returns?tab=co">مرتجع للشركة</Link>
+          <button className="chip" onClick={() => setNewItem(true)}>صنف جديد</button>
+        </div>
+      )}
       <SearchField value={q} onChange={setQ} placeholder="ابحث عن صنف" label="بحث في الأصناف" />
       <div className="card list">
         {list.map((it) => {
@@ -70,7 +73,7 @@ export function TruckScreen() {
           <div style={{ padding: 28, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
             <b>لا توجد أصناف بعد</b>
             <span className="sub">أضف أصنافك بوحداتها وأسعارها، ثم سجّل استلام البضاعة.</span>
-            <button className="btn btn-d" onClick={() => setNewItem(true)}>+ صنف جديد</button>
+            {!isViewOnly() && <button className="btn btn-d" onClick={() => setNewItem(true)}>+ صنف جديد</button>}
           </div>
         )}
       </div>
@@ -107,16 +110,18 @@ export function ItemScreen() {
   return (
     <div className="anim">
       <TopBar title={item.name}>
-        <button className="icbtn" aria-label="تعديل الصنف" onClick={() => setEditing(true)}>
-          <Icon name="edit" />
-        </button>
+        {!isViewOnly() && (
+          <button className="icbtn" aria-label="تعديل الصنف" onClick={() => setEditing(true)}>
+            <Icon name="edit" />
+          </button>
+        )}
       </TopBar>
       <ItemEditSheet open={editing} onClose={() => setEditing(false)} item={item} qty={qty} />
       <div className="page" style={{ paddingTop: 4 }}>
         {item.deleted && (
           <div className="note red" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ flex: 1 }}>هذا الصنف محذوف ولا يظهر في القوائم.</span>
-            <button className="chip" onClick={() => deleteItem(db, item.id, false)}>استعادة</button>
+            {!isViewOnly() && <button className="chip" onClick={() => deleteItem(db, item.id, false)}>استعادة</button>}
           </div>
         )}
         <div className="card pad" style={{ padding: 18, gap: 6 }}>

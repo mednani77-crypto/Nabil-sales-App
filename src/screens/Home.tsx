@@ -10,6 +10,7 @@ import { stockValue } from '../domain/units';
 import { customerAccount, type SaleOp } from '../domain/types';
 import { addDaysISO, fmtDay, fmtLongDate, fmtTime, shortWeekday, todayISO } from '../lib/dates';
 import { Icon, type IconName } from '../ui/Icon';
+import { useSyncStatus } from '../sync/service';
 import { invoiceStatus } from './Invoices';
 
 export function HomeScreen() {
@@ -52,7 +53,8 @@ export function HomeScreen() {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, 3);
 
-  if (!data.loading && data.items.length === 0) return <Welcome />;
+  const view = activeProfile().viewOf;
+  if (!data.loading && data.items.length === 0) return view ? <ViewLoading label={view.label} /> : <Welcome />;
 
   return (
     <div className="page anim">
@@ -60,7 +62,7 @@ export function HomeScreen() {
         <div className="h" style={{ width: 46, height: 46, borderRadius: 15, background: 'var(--ink)', color: 'var(--amber)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 20 }}>ن</div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="sub">{fmtLongDate(today)}</div>
-          <div className="h" style={{ fontSize: 19, fontWeight: 700 }}>أهلًا يا نبيل</div>
+          <div className="h" style={{ fontSize: 19, fontWeight: 700 }}>{view ? `حساب ${view.label}` : 'أهلًا يا نبيل'}</div>
         </div>
         <ProfileChip />
         <Link className="icbtn" to="/settings" aria-label="الإعدادات">
@@ -141,10 +143,21 @@ export function HomeScreen() {
 
       <div className="sec">اختصارات</div>
       <div className="grid3">
-        <QA to="/receive" icon="truck" label="استلام بضاعة" bg="var(--blue-soft)" fg="var(--blue)" />
-        <QA to="/collect" icon="down" label="تحصيل" bg="var(--teal-soft)" fg="var(--teal-ink)" />
-        <QA to="/returns" icon="ret" label="مرتجع" bg="var(--red-soft)" fg="var(--red)" />
-        <QA to="/count" icon="count" label="جرد الشاحنة" bg="var(--ground)" fg="#33414f" />
+        {view ? (
+          <>
+            <QA to="/truck" icon="truck" label="مخزون الشاحنة" bg="var(--blue-soft)" fg="var(--blue)" />
+            <QA to="/invoices" icon="receipt" label="الفواتير" bg="var(--teal-soft)" fg="var(--teal-ink)" />
+            <QA to="/returns" icon="ret" label="المرتجعات" bg="var(--red-soft)" fg="var(--red)" />
+            <QA to="/company" icon="wallet" label="حساب الشركة" bg="var(--ground)" fg="#33414f" />
+          </>
+        ) : (
+          <>
+            <QA to="/receive" icon="truck" label="استلام بضاعة" bg="var(--blue-soft)" fg="var(--blue)" />
+            <QA to="/collect" icon="down" label="تحصيل" bg="var(--teal-soft)" fg="var(--teal-ink)" />
+            <QA to="/returns" icon="ret" label="مرتجع" bg="var(--red-soft)" fg="var(--red)" />
+            <QA to="/count" icon="count" label="جرد الشاحنة" bg="var(--ground)" fg="#33414f" />
+          </>
+        )}
         <QA to="/reports" icon="file" label="كشف حساب" bg="var(--blue-soft)" fg="var(--blue)" />
         <QA to="/reports?tab=reports" icon="menu" label="التقارير و Excel" bg="var(--ground)" fg="#33414f" />
       </div>
@@ -231,6 +244,24 @@ function ProfileChip() {
     <Link to="/settings" className="pill" style={{ background: p.id === MAIN_ID ? 'var(--teal-soft)' : 'var(--amber-soft)', color: p.id === MAIN_ID ? 'var(--teal-ink)' : 'var(--amber-ink)', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textDecoration: 'none' }}>
       {p.name}
     </Link>
+  );
+}
+
+/** Manager view opened for the first time: the data is still downloading. */
+function ViewLoading({ label }: { label: string }) {
+  const st = useSyncStatus();
+  return (
+    <div className="page anim" style={{ paddingTop: 40, gap: 14 }}>
+      <h1 className="title" style={{ fontSize: 22 }}>حساب {label}</h1>
+      {st.lastError ? (
+        <div className="note red">{st.lastError}</div>
+      ) : !st.session ? (
+        <div className="note amber">سجّل الدخول بحسابك أولًا من الإعدادات، ثم افتح حساب {label} من جديد.</div>
+      ) : (
+        <p className="sub" style={{ fontSize: 15, lineHeight: 1.7 }}>{st.online ? 'جارٍ تنزيل البيانات… تظهر هنا خلال لحظات.' : 'لا يوجد اتصال بالإنترنت. تظهر البيانات عند عودة الاتصال.'}</p>
+      )}
+      <Link className="btn btn-g" to="/settings">الإعدادات</Link>
+    </div>
   );
 }
 
