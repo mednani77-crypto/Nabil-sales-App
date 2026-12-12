@@ -111,6 +111,18 @@ The temporary customer can be renamed later; its id never changes.
    `VITE_SUPABASE_ANON_KEY` (public by design; RLS protects the data). The APK build picks them up.
 3. After Nabil creates his account, turn off public sign-ups in Supabase Auth settings.
 
+### Manager view (phase 7c)
+- `supabase/migrations/0003_manager_view.sql` adds `account_viewers (owner, viewer, label)` and
+  **select-only** policies so a viewer can read the owner's operations, items, customers, photos and
+  reset epoch. Writes still go through the owner-only policies, so a viewer can never change data.
+- Grants are added by the project owner in the SQL editor (the app cannot grant):
+  `insert into public.account_viewers (owner, viewer, label) select o.id, v.id, 'نبيل' from auth.users o, auth.users v where o.email = '<rep>' and v.email = '<manager>';`
+- In the app, Settings shows «حسابات المندوبين (للمدير)» only to a signed-in account that has grants.
+  Tapping one opens a view-only profile (its own local database, borrowing the manager's sign-in)
+  that syncs with `pullOnly` (download only). Entry forms, edit/delete buttons and every repo write
+  are blocked there; a blue bar on every screen says whose data it is, with «رجوع لحسابي».
+- Every pull is filtered by `owner`, so rows a manager may see never enter his own account's database.
+
 ## 8. Statements and reports (phase 6)
 
 - Mandatory columns: full date | description | debit | credit | running balance.
@@ -135,6 +147,7 @@ The temporary customer can be renamed later; its id never changes.
 | 7 | Two-week parallel run with Nabil's paper notebook | in progress |
 | 7a | Nabil's simplification (Dec 2026): money from customers pays the company; wallets, payments to the company and notices removed; delete/edit anything; edit customers and items | done |
 | 7b | Several accounts on one phone (separate local database + sign-in per profile; a profile stays tied to one cloud account), date on new sales and collections | done |
+| 7c | Manager view: a manager account opens a rep's account read-only (all screens, reports, statements) | in review |
 
 ## 10. Definition of done for every phase
 

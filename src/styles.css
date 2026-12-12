@@ -35,6 +35,10 @@ a { color: var(--blue); }
 
 .app { min-height: 100dvh; max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; background: var(--ground); position: relative; }
 .main { flex: 1; padding-bottom: 24px; }
+/* Manager view: whose data is on screen (read-only). */
+.viewbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 8px; background: var(--blue); color: #fff; font-size: 14px; font-weight: 600; }
+.viewbar .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewbar .chip { background: #fff; color: var(--blue); border-color: #fff; }
 .page { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
 .h, .num { font-family: var(--font-num); }
 .num { font-variant-numeric: tabular-nums; }

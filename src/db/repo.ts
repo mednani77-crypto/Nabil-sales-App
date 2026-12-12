@@ -24,6 +24,12 @@ import type {
   VoidOp,
 } from '../domain/types';
 import { newId, todayISO } from '../lib/dates';
+import { isViewOnly } from './profiles';
+
+/** Manager view shows another account's data: nothing may be added or changed there. */
+function writable() {
+  if (isViewOnly()) throw new DomainError(['هذا الحساب للعرض فقط — لا يمكن الإضافة أو التعديل']);
+}
 
 /**
  * Strictly increasing creation timestamps on this device, so two operations saved in the same
@@ -87,6 +93,7 @@ async function itemsMap(db: AppDB) {
 }
 
 export async function saveReceive(db: AppDB, lines: DraftLine[], date: string): Promise<ReceiveOp> {
+  writable();
   const device = await getDevice(db);
   return db.transaction('rw', db.operations, db.items, db.meta, async () => {
     const seq = await nextCounter(db, 'grn');
@@ -135,6 +142,7 @@ async function storeSale(
 }
 
 export async function saveSale(db: AppDB, draft: SaleDraft, date: string): Promise<{ op: SaleOp; tempCustomer?: Customer }> {
+  writable();
   const device = await getDevice(db);
   return db.transaction('rw', [db.operations, db.items, db.customers, db.meta], async () => {
     const seq = await nextCounter(db, 'invoice');
@@ -152,6 +160,7 @@ async function voidForEdit(db: AppDB, device: Device, oldId: string, newOpId: st
 }
 
 export async function replaceSale(db: AppDB, oldId: string, draft: SaleDraft, date?: string) {
+  writable();
   const device = await getDevice(db);
   return db.transaction('rw', [db.operations, db.items, db.customers, db.meta], async () => {
     const id = newId();
@@ -162,6 +171,7 @@ export async function replaceSale(db: AppDB, oldId: string, draft: SaleDraft, da
 }
 
 export async function replaceReceive(db: AppDB, oldId: string, lines: DraftLine[], date?: string) {
+  writable();
   const device = await getDevice(db);
   return db.transaction('rw', [db.operations, db.items, db.meta], async () => {
     const id = newId();
@@ -176,6 +186,7 @@ export async function replaceReceive(db: AppDB, oldId: string, lines: DraftLine[
 }
 
 export async function replaceCollection(db: AppDB, oldId: string, draft: CollectionDraft, date?: string) {
+  writable();
   const device = await getDevice(db);
   return db.transaction('rw', [db.operations], async () => {
     const id = newId();
@@ -188,6 +199,7 @@ export async function replaceCollection(db: AppDB, oldId: string, draft: Collect
 }
 
 export async function replaceOpening(db: AppDB, oldId: string, draft: OpeningDraft) {
+  writable();
   const device = await getDevice(db);
   return db.transaction('rw', [db.operations], async () => {
     const id = newId();
@@ -200,6 +212,7 @@ export async function replaceOpening(db: AppDB, oldId: string, draft: OpeningDra
 }
 
 export async function saveOpening(db: AppDB, draft: OpeningDraft, date: string) {
+  writable();
   const device = await getDevice(db);
   const op = unwrap(buildOpening(draft, { id: newId(), date, createdAt: stamp(), deviceId: device.id }));
   await db.operations.add(op);
@@ -213,6 +226,7 @@ export interface NewItemInput {
 }
 
 export async function addItem(db: AppDB, input: NewItemInput): Promise<Item> {
+  writable();
   const name = input.name.trim();
   if (!name) throw new DomainError(['اكتب اسم الصنف']);
   let units: Unit[];
@@ -230,6 +244,7 @@ export async function addItem(db: AppDB, input: NewItemInput): Promise<Item> {
 }
 
 export async function addCustomer(db: AppDB, input: { name: string; phone?: string; area?: string }): Promise<Customer> {
+  writable();
   const name = input.name.trim();
   if (!name) throw new DomainError(['اكتب اسم العميل']);
   const now = stamp();
@@ -239,6 +254,7 @@ export async function addCustomer(db: AppDB, input: { name: string; phone?: stri
 }
 
 export async function renameCustomer(db: AppDB, id: string, name: string) {
+  writable();
   const n = name.trim();
   if (!n) throw new DomainError(['اكتب الاسم']);
   await db.customers.update(id, { name: n, temp: false, updatedAt: stamp() });
@@ -247,6 +263,7 @@ export async function renameCustomer(db: AppDB, id: string, name: string) {
 /* ---------- Customers and items: edit and delete (master data, last write wins in sync) ---------- */
 
 export async function updateCustomer(db: AppDB, id: string, input: { name: string; phone?: string; area?: string }) {
+  writable();
   const name = input.name.trim();
   if (!name) throw new DomainError(['اكتب اسم العميل']);
   await db.customers.update(id, { name, phone: input.phone?.trim() || undefined, area: input.area?.trim() || undefined, temp: false, updatedAt: stamp() });
@@ -254,11 +271,13 @@ export async function updateCustomer(db: AppDB, id: string, input: { name: strin
 
 /** Hides the customer everywhere. Their past operations stay (delete those separately if wanted). */
 export async function deleteCustomer(db: AppDB, id: string, deleted = true) {
+  writable();
   await db.customers.update(id, { deleted, updatedAt: stamp() });
 }
 
 /** Name, alert level and suggested prices. Unit sizes stay fixed: stock is stored in the smallest unit. */
 export async function updateItem(db: AppDB, id: string, input: { name: string; minStock: number; prices: Record<string, number> }) {
+  writable();
   const name = input.name.trim();
   if (!name) throw new DomainError(['اكتب اسم الصنف']);
   const item = await db.items.get(id);
@@ -271,6 +290,7 @@ export async function updateItem(db: AppDB, id: string, input: { name: string; m
 }
 
 export async function deleteItem(db: AppDB, id: string, deleted = true) {
+  writable();
   await db.items.update(id, { deleted, updatedAt: stamp() });
 }
 
@@ -286,6 +306,7 @@ export async function resetAll(db: AppDB) {
 /* ---------- Phase 2: money ---------- */
 
 export async function saveCollection(db: AppDB, draft: CollectionDraft, date: string): Promise<CollectionOp> {
+  writable();
   const device = await getDevice(db);
   const op = unwrap(buildCollection(draft, { id: newId(), date, createdAt: stamp(), deviceId: device.id }));
   await db.operations.add(op);
@@ -293,6 +314,7 @@ export async function saveCollection(db: AppDB, draft: CollectionDraft, date: st
 }
 
 export async function addAttachment(db: AppDB, opId: string, blob: Blob) {
+  writable();
   const a: Attachment = { id: newId(), opId, blob, mime: blob.type || 'image/jpeg', createdAt: stamp() };
   await db.attachments.add(a);
   return a;
@@ -311,6 +333,7 @@ async function ctxFor(db: AppDB) {
 }
 
 export async function saveCustomerReturn(db: AppDB, d: CustomerReturnDraft) {
+  writable();
   const { ctx } = await ctxFor(db);
   return db.transaction('rw', [db.operations, db.items], async () => {
     const op = unwrap(buildCustomerReturn(d, await itemsMap(db), await db.operations.toArray(), ctx));
@@ -320,6 +343,7 @@ export async function saveCustomerReturn(db: AppDB, d: CustomerReturnDraft) {
 }
 
 export async function saveCompanyReturn(db: AppDB, d: { lines: DraftLine[]; reason: string }) {
+  writable();
   const { device, ctx } = await ctxFor(db);
   return db.transaction('rw', [db.operations, db.items, db.meta], async () => {
     const seq = await nextCounter(db, 'rc');
@@ -330,6 +354,7 @@ export async function saveCompanyReturn(db: AppDB, d: { lines: DraftLine[]; reas
 }
 
 export async function saveCompanyReturnDecision(db: AppDB, targetOpId: string, decision: 'accepted' | 'rejected') {
+  writable();
   const { ctx } = await ctxFor(db);
   return db.transaction('rw', db.operations, async () => {
     const op = unwrap(buildCompanyReturnDecision(targetOpId, decision, await db.operations.toArray(), ctx));
@@ -339,6 +364,7 @@ export async function saveCompanyReturnDecision(db: AppDB, targetOpId: string, d
 }
 
 export async function saveStockCount(db: AppDB, counts: { itemId: string; actual: number; reason?: string }[]) {
+  writable();
   const { ctx } = await ctxFor(db);
   return db.transaction('rw', [db.operations, db.items], async () => {
     const op = unwrap(buildStockCount(counts, await itemsMap(db), await db.operations.toArray(), ctx));
@@ -350,6 +376,7 @@ export async function saveStockCount(db: AppDB, counts: { itemId: string; actual
 /** Delete an operation (a void is appended; nothing is ever erased, so sync stays safe).
  *  A company return takes its company decision with it. */
 export async function saveVoid(db: AppDB, targetOpId: string, reason: string) {
+  writable();
   const device = await getDevice(db);
   return db.transaction('rw', [db.operations], async () => {
     const ops = await db.operations.toArray();

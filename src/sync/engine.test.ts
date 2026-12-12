@@ -221,4 +221,31 @@ describe('sync between two devices', () => {
     expect(await empty.meta.get('sync:lastAt')).toBeUndefined();
     expect((await empty.meta.get('sync:user'))?.value).toEqual({ id: 'u2', email: 'b@x.com' });
   });
+
+  it('manager view (pullOnly) downloads the account and never uploads anything', async () => {
+    const server = new FakeServer();
+    const nabil = new AppDB(`sync-view-n-${++n}`);
+    const oil = await addItem(nabil, { name: 'زيت', units: [{ name: 'كرتون', factor: 1, lastPrice: b(6300) }] });
+    await saveReceive(nabil, [{ itemId: oil.id, unitName: 'كرتون', qty: 10, unitPrice: b(6300) }], '2026-12-10');
+    await syncOnce(nabil, server.transport());
+
+    const manager = new AppDB(`sync-view-m-${n}`);
+    const r = await syncOnce(manager, server.transport(), 'هاتف', { pullOnly: true });
+    expect(r.pulledOps).toBe(1);
+    expect(stockByItem(await manager.operations.toArray()).get(oil.id)).toBe(10);
+    expect(companySummary(await manager.operations.toArray()).balance).toBe(b(63000));
+
+    // Even if something local appears on the manager's copy, it is never sent, and no device is registered.
+    await manager.items.put({ ...oil, name: 'تغيير محلي', updatedAt: '2099-01-01T00:00:00.000Z' });
+    const before = { ops: server.ops.length, devices: server.devices.size, items: JSON.stringify(server.master.items) };
+    const r2 = await syncOnce(manager, server.transport(), 'هاتف', { pullOnly: true });
+    expect(r2.pushedOps + r2.pushedMaster + r2.pushedFiles).toBe(0);
+    expect({ ops: server.ops.length, devices: server.devices.size, items: JSON.stringify(server.master.items) }).toEqual(before);
+
+    // New work by Nabil reaches the manager on the next refresh.
+    await saveReceive(nabil, [{ itemId: oil.id, unitName: 'كرتون', qty: 2, unitPrice: b(6300) }], '2026-12-11');
+    await syncOnce(nabil, server.transport());
+    await syncOnce(manager, server.transport(), 'هاتف', { pullOnly: true });
+    expect(stockByItem(await manager.operations.toArray()).get(oil.id)).toBe(12);
+  });
 });

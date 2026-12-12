@@ -99,7 +99,8 @@ export async function resetEverywhere(db: AppDB, t: Transport): Promise<void> {
   await setMeta(db, 'sync:epoch', epoch);
 }
 
-export async function syncOnce(db: AppDB, t: Transport, deviceLabel = 'هاتف'): Promise<SyncResult> {
+/** pullOnly: manager view — download the viewed account's data, never send anything up. */
+export async function syncOnce(db: AppDB, t: Transport, deviceLabel = 'هاتف', opts: { pullOnly?: boolean } = {}): Promise<SyncResult> {
   const res: SyncResult = { pushedOps: 0, pulledOps: 0, pushedMaster: 0, pulledMaster: 0, pushedFiles: 0, pulledFiles: 0 };
 
   // 0a. The account was reset from another device (or before this device last synced):
@@ -114,6 +115,15 @@ export async function syncOnce(db: AppDB, t: Transport, deviceLabel = 'هاتف'
     await setMeta(db, 'sync:epoch', epoch);
   }
 
+  if (!opts.pullOnly) await pushLocal(db, t, deviceLabel, res);
+  await pullRemote(db, t, res);
+
+  await setMeta(db, 'sync:lastAt', new Date().toISOString());
+  await setMeta(db, 'sync:lastError', null);
+  return res;
+}
+
+async function pushLocal(db: AppDB, t: Transport, deviceLabel: string, res: SyncResult) {
   // 0b. Make sure this device has a code no other device of the account uses.
   if (!(await getMeta(db, 'sync:deviceRegistered', false))) {
     const device = await getDevice(db);
@@ -153,7 +163,9 @@ export async function syncOnce(db: AppDB, t: Transport, deviceLabel = 'هاتف'
     await db.attachments.update(a.id, { uploaded: true });
     res.pushedFiles++;
   }
+}
 
+async function pullRemote(db: AppDB, t: Transport, res: SyncResult) {
   // 4. Pull operations from other devices (union by id).
   let opSeq = await getMeta(db, 'sync:opSeq', 0);
   for (;;) {
@@ -205,8 +217,4 @@ export async function syncOnce(db: AppDB, t: Transport, deviceLabel = 'هاتف'
     await setMeta(db, 'sync:fileSeq', fileSeq);
     if (page.length < BATCH) break;
   }
-
-  await setMeta(db, 'sync:lastAt', new Date().toISOString());
-  await setMeta(db, 'sync:lastError', null);
-  return res;
 }

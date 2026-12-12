@@ -27,10 +27,15 @@ function check<T>(r: { data: T | null; error: { message: string } | null }): T {
   return (r.data ?? ([] as unknown)) as T;
 }
 
-export function supabaseTransport(sb: SupabaseClient, userId: string): Transport {
+/**
+ * userId: the signed-in account. ownerId: whose data is downloaded — the same account normally,
+ * another one in manager view. Every read is filtered by owner, so the rows a manager may also see
+ * never leak into his own account's database (and are never pushed back as his).
+ */
+export function supabaseTransport(sb: SupabaseClient, userId: string, ownerId: string = userId): Transport {
   return {
     async registerDevice(id, preferredCode, label) {
-      const existing = check(await sb.from('devices').select('id, code'));
+      const existing = check(await sb.from('devices').select('id, code').eq('owner', userId));
       const mine = existing.find((d) => d.id === id);
       if (mine) return mine.code as string;
       const used = new Set(existing.map((d) => d.code as string));
@@ -46,7 +51,7 @@ export function supabaseTransport(sb: SupabaseClient, userId: string): Transport
     },
 
     async pullOps(afterSeq, limit): Promise<RemoteOp[]> {
-      const data = check(await sb.from('operations').select('server_seq, payload').gt('server_seq', afterSeq).order('server_seq').limit(limit));
+      const data = check(await sb.from('operations').select('server_seq, payload').eq('owner', ownerId).gt('server_seq', afterSeq).order('server_seq').limit(limit));
       return data.map((r) => ({ seq: r.server_seq as number, payload: r.payload as Operation }));
     },
 
@@ -55,7 +60,7 @@ export function supabaseTransport(sb: SupabaseClient, userId: string): Transport
     },
 
     async pullMaster<T>(table: MasterTable, afterSeq: number, limit: number): Promise<RemoteMaster<T>[]> {
-      const data = check(await sb.from(table).select('id, payload, updated_at, server_seq').gt('server_seq', afterSeq).order('server_seq').limit(limit));
+      const data = check(await sb.from(table).select('id, payload, updated_at, server_seq').eq('owner', ownerId).gt('server_seq', afterSeq).order('server_seq').limit(limit));
       return data.map((r) => ({ id: r.id as string, payload: r.payload as T, updatedAt: new Date(r.updated_at as string).toISOString(), seq: r.server_seq as number }));
     },
 
@@ -67,12 +72,12 @@ export function supabaseTransport(sb: SupabaseClient, userId: string): Transport
     },
 
     async pullAttachments(afterSeq, limit): Promise<RemoteAttachment[]> {
-      const data = check(await sb.from('attachments').select('id, op_id, path, mime, created_at, server_seq').gt('server_seq', afterSeq).order('server_seq').limit(limit));
+      const data = check(await sb.from('attachments').select('id, op_id, path, mime, created_at, server_seq').eq('owner', ownerId).gt('server_seq', afterSeq).order('server_seq').limit(limit));
       return data.map((r) => ({ seq: r.server_seq as number, id: r.id as string, opId: r.op_id as string, path: r.path as string, mime: r.mime as string, createdAt: r.created_at as string }));
     },
 
     async getEpoch() {
-      const r = await sb.from('account_state').select('epoch').maybeSingle();
+      const r = await sb.from('account_state').select('epoch').eq('owner', ownerId).maybeSingle();
       if (r.error) throw new Error(r.error.message);
       return (r.data?.epoch as number | undefined) ?? 0;
     },
@@ -90,4 +95,12 @@ export function supabaseTransport(sb: SupabaseClient, userId: string): Transport
       return r.data;
     },
   };
+}
+
+/** Accounts this signed-in user may view (manager view). Empty if none, or if the server
+ *  doesn't have the manager-view table yet. */
+export async function viewableAccounts(sb: SupabaseClient, userId: string): Promise<{ ownerId: string; label: string }[]> {
+  const r = await sb.from('account_viewers').select('owner, label').eq('viewer', userId).order('label');
+  if (r.error) return [];
+  return (r.data ?? []).map((x) => ({ ownerId: x.owner as string, label: x.label as string }));
 }

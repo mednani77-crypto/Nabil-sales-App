@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { db } from '../db/db';
+import { isViewOnly } from '../db/profiles';
 import { deleteCustomer, DomainError, renameCustomer, updateCustomer } from '../db/repo';
 import { useData } from '../hooks/useData';
 import { allPostings, ledger } from '../domain/balances';
@@ -44,7 +45,7 @@ export function CustomersScreen() {
     <div className="page anim">
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         <h1 className="title" style={{ flex: 1 }}>العملاء</h1>
-        <button className="chip on" onClick={() => setAdding(true)}><Icon name="plus" small />عميل</button>
+        {!isViewOnly() && <button className="chip on" onClick={() => setAdding(true)}><Icon name="plus" small />عميل</button>}
       </div>
       <div className="grid2" style={{ gap: 10 }}>
         <div style={{ background: 'var(--amber-soft)', borderRadius: 18, padding: 14 }}>
@@ -143,9 +144,11 @@ export function CustomerScreen() {
   return (
     <div className="anim">
       <TopBar title={c.name}>
-        <button className="icbtn" aria-label="تعديل العميل" onClick={() => setEditing(true)}>
-          <Icon name="edit" />
-        </button>
+        {!isViewOnly() && (
+          <button className="icbtn" aria-label="تعديل العميل" onClick={() => setEditing(true)}>
+            <Icon name="edit" />
+          </button>
+        )}
         {c.phone && (
           <a className="icbtn" aria-label="اتصال" href={`tel:${c.phone.replace(/\s/g, '')}`} style={{ color: 'var(--teal-ink)' }}>
             <Icon name="phone" />
@@ -193,7 +196,7 @@ export function CustomerScreen() {
         {c.deleted && (
           <div className="note red" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ flex: 1 }}>هذا العميل محذوف ولا يظهر في القوائم.</span>
-            <button className="chip" onClick={() => deleteCustomer(db, c.id, false)}>استعادة</button>
+            {!isViewOnly() && <button className="chip" onClick={() => deleteCustomer(db, c.id, false)}>استعادة</button>}
           </div>
         )}
         <div className="sec">الحساب الجاري</div>
@@ -289,7 +292,7 @@ export function CompanyScreen() {
           {returned > 0 && <> وخُصم أيضًا <b className="num">{fmtMoney(returned)}</b> بر مرتجعات قبلتها الشركة أو رصيد افتتاحي لصالحك.</>}
         </div>
         <div className="grid2" style={{ gap: 8 }}>
-          <Link className="btn btn-g" to="/receive">استلام بضاعة</Link>
+          {!isViewOnly() && <Link className="btn btn-g" to="/receive">استلام بضاعة</Link>}
           <Link className="btn btn-g" to="/reports?acct=company"><Icon name="file" small />كشف PDF</Link>
         </div>
         <div className="sec">الحساب الجاري</div>
