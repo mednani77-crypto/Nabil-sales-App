@@ -67,6 +67,11 @@ interface OpBase {
   createdAt: ISODateTime;
   deviceId: string;
   note?: string;
+  /** Recorded with money tracking on (Settings): received money goes to Nabil's wallets and the
+   *  company debt drops only with a payment to the company. Without it (the default), money
+   *  received from customers pays the company at once. Fixed per operation, so turning the
+   *  setting on or off never changes past figures. */
+  track?: boolean;
   syncState: 'local' | 'synced';
 }
 
